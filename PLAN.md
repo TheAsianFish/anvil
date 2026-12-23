@@ -845,8 +845,10 @@ them is committed, and each milestone re-measures what it relies on).
   teacher and 0.509 with gold (ModernBERT 0.687 and 0.540). 91.9 MB fp32; int8 is 34.2 MB and
   passes the gate at 0.988 agreement only with 6 nodes excluded (23.6 MB and 0.956 with nothing
   excluded). The `exact` rule at 0.9 answers 17.7% of inputs, 48.4% at 0.8. Two same-seed
-  trainings gave byte-identical weights and int8 graphs, which contradicts the untested guess
-  in RESULTS.md that thread scheduling explains M13's 0.697 against 0.655.
+  trainings gave byte-identical weights and int8 graphs. A 40-step check on one machine gave
+  the same weight hash at 4 threads alone and with two processes sharing the CPU, and a
+  different hash at 2 threads: contention, RESULTS.md's untested guess for M13's 0.697 against
+  0.655, does not change the weights there, and the number of threads does.
 - Pilot, the baseline nobody ran: `all-MiniLM-L6-v2` frozen, mean-pooled, with a linear head fit
   in seconds on the same pool and scored on the same 496 ids (one seed, untuned, no interval).
   Kappa with gold:
@@ -886,70 +888,108 @@ them is committed, and each milestone re-measures what it relies on).
   runs. The nearest pool example carries the input's own teacher label 66.9% of the time.
   The teacher's paraphrase disagreement as an error signal: AUROC 0.594 and 0.516, dead.
 
+- Second pass over the pilot, with a fresh script (untuned logistic head, C = 10): 0.883 on
+  Banking77 (paired against ModernBERT +0.012 to +0.072) and 0.840 on AG News at 64 tokens
+  (-0.048 to +0.038) with gold labels; 0.564 and 0.666 on the teacher's. The int8 encoder
+  (23.1 MB) keeps the probe's kappa but agrees with fp32 on 97.0% of all held-out inputs, so
+  0.98 can only be asked of the answered ones, as the existing gate does. The `exact` rule at
+  0.9 answers 92% / 77% of Banking77 / AG News with the gold-trained head and 44% / 75% with
+  the teacher-trained one. In Node, 0 tokenizer mismatches of 500 and 0 argmax flips of 496.
+- Four things the first draft of this round had wrong, corrected below. Banking77's test split
+  is not untouched: M9 scored the served ModernBERT on it (kappa 0.851 on 3,079 rows, logits
+  committed), so a bar of 0.86 would have shown almost nothing, while a paired test on six
+  times the held-out rows is free. MTEB's protocol is not a full-train fit: it averages ten
+  fits on 8 examples per label. A logistic head is a convex fit, so head seeds have no spread
+  to report; the training draw does. And a fine-tuned MiniLM (34.2 MB, beside 14.8 MB of wasm)
+  breaks the page's 45 MB cap, so it was never a usable fallback.
+
 **New milestones.**
 
 - **M14, does fine-tuning earn its cost at 2,000 labels?** `make eval-probe` (`eval/probe.py`):
   a frozen sentence encoder with a linear head as a third student, on both M8 datasets under
-  gold and under the committed `qwen2.5:3b` labels, replaying `eval/labels/`. Hypotheses,
-  written after a pilot on the same 496 held-out ids, so the run on those ids is a replication
-  and the prediction is the confirmation set: (a) trained on the 2,000 gold pool labels and
-  scored on official test rows outside the 2,500-row sample (never touched so far), the probe
-  reaches kappa 0.86 or more with gold on Banking77; under 0.86 the headline is withdrawn;
-  (b) on the 496 ids the paired difference to the committed ModernBERT predictions is at least
-  +0.02 on Banking77 with an interval that excludes zero, and within 0.02 either way on AG News;
-  (c) on the teacher's labels the probe and ModernBERT differ by less than 0.03 against gold
-  and against the teacher on both datasets; (d) the label-name lookup beats the teacher on
-  Banking77 and loses on AG News; (e) the int8 encoder with nothing excluded costs at most 0.02
-  kappa and keeps 0.98 agreement with fp32; (f) under the `exact` rule at 0.9 the gold-trained
-  probe answers at least 80% of Banking77 (ModernBERT 80.8%) and the teacher-trained one under
-  25%. Rules fixed before the run: head hyperparameters chosen by cross-validation on the pool
-  only; five head seeds, the spread reported; the claim worded "at 2,000 labels with the
-  defaults ModernBERT was trained with", since its learning rate and epochs were never tuned;
-  the committed fine-tuned MiniLM rows shown as the same-encoder control so "frozen against
-  fine-tuned" is not confused with "MiniLM against ModernBERT"; a paired interval that includes
-  zero is reported as "matches". Outside row: the probe refit on Banking77's full official
-  train split and scored on its test split (MTEB's protocol), beside MTEB's published figure
-  for this encoder, read from its results repository with the commit; any protocol difference
-  stated. Also in this PR: the opt-in pooled output and head-in-graph export the showcase
-  needs, and the sentence at RESULTS.md's M13 section about thread scheduling replaced by a
-  committed same-seed-twice hash check. Minutes of CPU; CI gets unit tests on the tiny encoder.
+  gold and under the committed `qwen2.5:3b` labels, replaying `eval/labels/`. The probe has not
+  been scored on any official test row, so those are the confirmation set; the 496 and 477
+  held-out ids were seen in the pilot, so results there are replications and are labelled so.
+  Hypotheses: (a) the confirmation: trained on the gold pool labels and scored on Banking77's
+  test split, the probe beats the committed ModernBERT logits (M9's `scores.npz`, 0.851) by at
+  least +0.02 kappa with a paired interval that excludes zero, also reported without the 182
+  near duplicates of the sample; otherwise "the probe beats ModernBERT" is withdrawn; (b) on
+  the held-out ids the paired difference is at least +0.02 on Banking77 and within 0.03 either
+  way on AG News (no ModernBERT predictions exist for AG News's test split, so the probe's
+  score there is reported unpaired); (c) on the teacher's labels the probe and ModernBERT
+  differ by less than 0.03 against gold on Banking77 and by less than 0.05 on AG News;
+  (d) the label-name lookup is at or above the teacher on Banking77 (the pilot's interval
+  touches zero) and below it on AG News; (e) the int8 encoder with nothing excluded costs at
+  most 0.02 kappa and keeps 0.98 agreement with fp32 on the answered inputs; (f) under the
+  `exact` rule at 0.9 the gold-trained probe answers at least 80% of Banking77 (ModernBERT
+  80.8%), and the threshold chosen on held-out keeps kappa 0.9 on the test split. Rules fixed
+  before the run: the head's regularisation is chosen by cross-validation on the pool only;
+  the spread is over five fresh 2,000-row gold draws from the official train split, beside
+  ModernBERT's two committed seeds; the claim is worded "at 2,000 labels with the defaults
+  ModernBERT was trained with", since its learning rate and epochs were never tuned; the
+  committed fine-tuned MiniLM rows are the same-encoder control, so "frozen against
+  fine-tuned" is not confused with "MiniLM against ModernBERT"; an interval that includes zero
+  is reported as "no difference detected".
+  Outside rows, both on Banking77's test split in accuracy: (1) MTEB's protocol reproduced
+  (ten fits on 8 examples per label, logistic regression with `max_iter=100`, dataset
+  `mteb/banking77@0fd18e2`) beside its published 0.8004 for this encoder at revision `8b3219a`
+  (`embeddings-benchmark/results@155f097`), which checks the harness against someone else's
+  number; (2) the probe at 10 and 30 examples per intent and on the full train split beside
+  Casanueva et al. 2020 (arXiv 2003.04807, Table 3): fine-tuned BERT 83.42 / 90.03 / 93.66,
+  frozen USE+ConveRT 85.19 / 90.57 / 93.36. Their few-shot subsets are not mine and their head
+  is an MLP, and the report says so. Their table has fine-tuning overtaking the frozen encoder
+  only on the full split, which is the reading (a) should be put beside.
+  Also in this PR: an opt-in pooled output for the encoder's ONNX export (no head in the
+  graph, so one encoder file serves every head), and RESULTS.md's thread-scheduling sentence
+  replaced by a committed hash check of short same-seed trainings (4 threads twice, 4 threads
+  with the CPU shared, 2 threads). Minutes of CPU; CI gets unit tests on the tiny encoder.
 - **M15, the student in a browser tab.** Question: does the student give the same answer on a
-  visitor's machine as in `anvil serve`, and how long does it take there? Hypothesis: every
-  committed fixture gets the Python label, and single-thread wasm p50 is under 30 ms in CI's
-  Chromium (10 ms in Node, 5.5 ms native). Rules fixed before building: the page ships M14's
-  int8 frozen encoder if hypotheses (a) and (e) held, otherwise the fine-tuned MiniLM int8 with
-  its exclusions documented, never ModernBERT; AG News with the gold-trained head is the
-  default because four labels are legible, Banking77 a switch, and a second switch swaps in the
-  head trained on the teacher's labels with its kappa against gold printed beside it; the
-  threshold is the committed `exact` one at 0.9 with its measured coverage, and the 0.8 target
-  is shown instead (and said so) where coverage at 0.9 is under 25%; the teacher panel reads
-  "nearest labelled example" with `qwen2.5:3b`'s committed label, the gold label, the teacher's
-  measured error rate and the measured rate at which a neighbour's label is the input's own;
-  the model is committed under `site/` (a narrow ignore exception, SHA-256 in a manifest), not
-  fetched from a release or the Hub; the built site is at most 45 MB.
+  visitor's machine as in Python, and how long does it take there? Hypothesis: every committed
+  fixture gets the Python label, and single-thread wasm p50 is under 30 ms in CI's Chromium
+  (8 to 10 ms in Node). Rules fixed before building: the page ships M14's int8 frozen encoder
+  once (23 MB) and the linear heads as small weight files applied in TypeScript; this does not
+  depend on (a), because the page reports whatever the parity table says, and if (e) fails the
+  existing node exclusions are applied until the gate passes, or the page waits. The headline
+  answer is the distilled student's, the head trained on the teacher's labels, since that is
+  what Anvil makes; the gold-trained head answers the same sentence beside it, so a visitor
+  can watch the student repeat its teacher's mistake. AG News is the default because four
+  labels are legible, Banking77 a switch. The threshold is the committed `exact` one at 0.9
+  for each head, with its measured coverage. The teacher panel reads "nearest labelled
+  example" with `qwen2.5:3b`'s committed label, the gold label, the teacher's measured error
+  rate and the measured rate at which a neighbour's label is the input's own (66% on
+  Banking77 in the pilot), so it is not mistaken for the teacher answering the visitor. The
+  model is committed under `site/` (a narrow ignore exception, SHA-256 in a manifest), not
+  fetched from a release or the Hub; the built site is at most 45 MB (the wasm runtime is
+  14.8 MB of it).
 - **M16, what is a teacher label worth in gold labels?** `make eval-audit` (`eval/audit.py`) on
   M14's cached embeddings, replaying `eval/labels/`: k audited gold labels in {50, 100, 200,
   400, 800} under three uses (gold alone, gold overriding the teacher's label, loss correction
-  through the confusion matrix the audited labels estimate), 10 draws each. Hypotheses: on
-  Banking77 the 2,000 teacher labels are worth between 150 and 250 gold labels; correction
-  with 100 audited labels gains at least +0.03 over the teacher's labels alone and +0.10 over
-  the 100 alone; from 400 audited labels on, the teacher's labels add nothing (the paired
+  through the confusion matrix the audited labels estimate), 10 draws each, scored on the
+  official test splits (3,079 Banking77 rows, a seeded 3,000 of AG News), because the pilot
+  already looked at the held-out ids and 496 rows are too few for differences this small.
+  Hypotheses: on Banking77 the 2,000 teacher labels are worth between 150 and 250 gold labels;
+  correction with 200 audited labels gains at least +0.03 over the teacher's labels alone and
+  over the 200 alone; from 400 audited labels on, the teacher's labels add nothing (the paired
   interval against gold alone includes zero); on AG News the exchange rate is under 100 and
-  correction never beats gold alone. The matrix's smoothing rule is fixed in the PR before the
-  run (a 77 by 77 matrix from 100 labels is mostly prior, and the report says how much). One
+  correction never beats gold alone. The prior is where this can fool me: a 77 by 77 matrix
+  from 100 labels is mostly prior, and the pilot's +0.04 at 100 labels shrank to +0.015 when I
+  repeated it with an identity prior (0.579, then 0.623 and 0.700 at 200 and 400, against 0.558
+  and 0.707 for gold alone). So the primary rule is fixed here, one pseudo-count on the
+  diagonal, and a second prior (the teacher-trained head's mean prediction per class, as in
+  Hendrycks et al.) is a sensitivity row, never the headline. One
   confirmation on the fine-tuned MiniLM at k = 200 only if it fits in 30 minutes.
 
 **Rejected.**
 
 - Fine-tuned MiniLM as its own "small student" milestone: its curve is already committed by the
   frontier, noise and flag studies, the pilot has it losing to both other students, and its
-  int8 gate needs hand-excluded nodes. It survives as the control rows of M14 and M15's fallback.
+  int8 gate needs hand-excluded nodes. It survives as the control rows of M14.
 - Seeds for M13's filtering gain (+0.033 [0.002, 0.065]): 65 minutes of CPU for an interval on
   an effect that is null on AG News. The untested sentence it would have fixed is fixed in M14.
 - The teacher's paraphrase disagreement as the escalation signal: AUROC 0.594 and 0.516 in the
   pilot against the student's own 0.68.
 - Showcase and probe in one PR: Playwright, the deploy workflow, truncation in JS and the model
-  file are a full PR on their own, and the page's student is decided by M14's result.
+  file are a full PR on their own, and the page shows M14's committed numbers.
 - Hosting the model on the Hub or as a release asset: the first needs a token, the second sends
   no CORS headers and publishing a release starts the PyPI workflow.
 - Tuning ModernBERT until it wins: an hour per configuration on this CPU; M14 words its claim to
@@ -971,6 +1011,6 @@ them is committed, and each milestone re-measures what it relies on).
 - [x] M11: A bound on the count itself — `rule: exact` (one-sided Clopper-Pearson on the agreement count, kappa through the plug-in chance term) and `rule: wilson` in `choose_threshold`, the fixed-sample and threshold-search simulations of `make eval-coverage` (still under the 60 s CI check) and the split study of `make eval-calibration`, re-run from the four committed `logits.npz`; the default rule re-decided from the table with the reason written down and named on the model card. Done when the coverage table has the new columns, the calibration tables the new rows, RESULTS.md answers each hypothesis (pooled coverage, worst cell, search, the 77- against 4-label coverage cost, the AG News 0.95 halves with the share of splits where no threshold was found), and the new rules have unit tests against a brute-force binomial.
 - [x] M12: The tagger in the cascade — `choose_threshold` generalised to a per-input statistic with sentence-resampled replicates (entity F1), `eval.extract --predictions <report.json>` re-running from the committed predictions without a model: coverage-vs-F1 curve, thresholds at F1 0.9 and 0.95 under the point and lower-bound rules, the unseen-halves split study, F1 by error kind (M4's `wrong_boundary`, `wrong_type`, `wrong_both`, `missed`, `spurious`) above and below the threshold, and the boundary-against-type AUROC comparison with its sentence-resampled interval. `anvil calibrate` and `anvil serve` stay classify-only. Done when RESULTS.md holds the extraction coverage table with the hypotheses answered and the generalised rule has tests on the classify path (unchanged results) and on F1.
 - [x] M13: Can the student flag its teacher's mistakes? — `make eval-flag` (`eval/flag.py`): out-of-fold MiniLM (3 folds) on each M8 dataset's 2,000 pool labels under three conditions (the teacher's labels, uniform noise, confusion pairs at the teacher's error count, from `eval/noise.py`), flags by low out-of-fold probability of the given label, precision/recall and AUROC against the truly wrong labels, and student-vs-gold after dropping the flagged 20% (paired bootstrap against the committed seed-0 noise-control student); plus the committed-logits table of the fallible-teacher cascade against gold (kappa with gold at the served threshold, cascade vs teacher alone, teacher-error AUROCs) in the calibration section. Done when RESULTS.md holds both tables with the hypotheses answered, the run replays `eval/labels/` with no Ollama server, and the flagging code has unit tests on a scripted student.
-- [ ] M14: Does fine-tuning earn its cost at 2,000 labels? — hypotheses (a)-(f) of evolution round 3 committed first; `make eval-probe` (`eval/probe.py`): a frozen `all-MiniLM-L6-v2` with a linear head (hyperparameters by cross-validation on the pool, five head seeds) on AG News and Banking77 under gold and the committed `qwen2.5:3b` labels, kappa with intervals against gold and the teacher, paired against the committed ModernBERT held-out predictions, the committed fine-tuned MiniLM rows as the same-encoder control, the label-name lookup row, the confirmation on official test rows outside the sample, the MTEB-protocol row beside MTEB's published figure with its source, `logits.npz` through `eval.calibration` for the `exact` threshold table, and the encoder exported through `anvil/export.py` (opt-in pooled output, head in the graph, int8 with nothing excluded through the existing gate). Done when `eval/results/probe-<dataset>-<teacher>/` and a generated RESULTS.md section hold every row with each hypothesis marked held or failed, the encoder's training-set list is quoted with what it does and does not rule out, RESULTS.md's thread-scheduling sentence is replaced by a committed same-seed hash check, and tiny-encoder tests cover the head, the pooled output and the gate in CI.
-- [ ] M15: The student in a browser tab — `site/` (Vite, strict TypeScript, no backend, no CDN): the visitor types a sentence and the int8 student chosen by round 3's rule answers on their machine through `onnxruntime-web` (wasm, one thread) with the tokenizer read from the bundle's `tokenizer.json` and truncation implemented in the page; it shows the label, the calibrated confidence, "answers" or "would escalate to the teacher" at the committed `exact` threshold, the latency measured in that browser (warm-up excluded), the nearest labelled pool example (embeddings computed by the same int8 graph) with `qwen2.5:3b`'s committed label, its gold label and the teacher's measured error rate, switches for dataset and for the head trained on the teacher's labels, and the parity table with the outside row, every number read from `eval/results/` at build time. `make site` builds it and `make bench-web` writes `eval/results/bench-web/` (fixture parity and wasm latency from the Playwright run). Done when a Playwright test in real Chromium loads the built site, gets the Python ONNX Runtime label recorded in a committed fixture file for every fixture (unicode and an over-length input included), types an input and sees label, latency and neighbour render; a test fails when a number on the page differs from `eval/results/` or the site exceeds 45 MB or the model's SHA-256 differs from the manifest; `.github/workflows/pages.yml` deploys on pushes to `main` that touch `site/` or its data (path filters, `timeout-minutes`, `GITHUB_TOKEN` with `pages: write` and `id-token: write`, skipped with a notice while the repository is private); RESULTS.md holds the browser row; and the README's first line links the page with a screenshot.
-- [ ] M16: What is a teacher label worth in gold labels? — hypotheses and the confusion matrix's smoothing rule committed first; `make eval-audit` (`eval/audit.py`) on M14's cached embeddings, replaying `eval/labels/`: k in {50, 100, 200, 400, 800} audited gold labels x {gold alone, override, loss correction} x 10 draws on both M8 datasets, kappa against gold with draw-level intervals, paired against teacher-only and gold-only. Done when `eval/results/audit-<dataset>-qwen2.5-3b/` and a generated RESULTS.md table hold every cell, the exchange rate (the gold-label count whose curve crosses the teacher's 2,000) and the k from which the teacher's labels stop helping with their intervals, each hypothesis is marked, the loss correction is unit-tested against a hand-computed three-class case, and the README says what the result means for spending a labelling budget.
+- [ ] M14: Does fine-tuning earn its cost at 2,000 labels? — hypotheses (a)-(f) of evolution round 3 committed first; `make eval-probe` (`eval/probe.py`): a frozen `all-MiniLM-L6-v2` with a linear head (regularisation by cross-validation on the pool) on AG News and Banking77 under gold and the committed `qwen2.5:3b` labels: kappa with intervals against gold and the teacher; the paired test against ModernBERT's committed logits on Banking77's test split (the confirmation) and on the held-out ids (the replication); five fresh gold training draws for the spread; the committed fine-tuned MiniLM rows as the same-encoder control; the label-name lookup row; MTEB's 8-per-label protocol beside its published 0.8004; 10, 30 and full examples per intent beside Casanueva et al. 2020; `logits.npz` through `eval.calibration` for the `exact` thresholds; and the encoder exported through `anvil/export.py` (opt-in pooled output, int8 with nothing excluded, the existing gate on the answered inputs). Done when `eval/results/probe-<dataset>-<teacher>/` and a generated RESULTS.md section hold every row with each hypothesis marked held or failed and each protocol difference from the outside rows stated, the encoder's training-set list is quoted with what it does and does not rule out, RESULTS.md's thread-scheduling sentence is replaced by the committed hash check (4 threads twice, 4 with the CPU shared, 2 threads), and tiny-encoder tests cover the head, the pooled output and the gate in CI.
+- [ ] M15: The student in a browser tab — `site/` (Vite, strict TypeScript, no backend, no CDN): the visitor types a sentence and the distilled student (M14's int8 encoder with the head trained on the teacher's labels) answers on their machine through `onnxruntime-web` (wasm, one thread), with the tokenizer read from `tokenizer.json` and truncation implemented in the page; it shows the label, the calibrated confidence, "answers" or "would escalate to the teacher" at the committed `exact` threshold, the latency measured in that browser (warm-up excluded), the gold-trained head's answer to the same sentence beside it, the nearest labelled pool example (embeddings computed by the same int8 graph) with `qwen2.5:3b`'s committed label, its gold label and the teacher's measured error rate, a dataset switch, example sentences to click (one where the student repeats its teacher's mistake), and the parity table with the outside rows, every number read from `eval/results/` at build time. `make site` builds it and `make bench-web` writes `eval/results/bench-web/` (fixture parity and wasm latency from the Playwright run). Done when a Playwright test in real Chromium loads the built site, gets the Python ONNX Runtime label recorded in a committed fixture file for every fixture and both heads (unicode and an over-length input included), types an input and sees label, latency and neighbour render; a test fails when a number on the page differs from `eval/results/`, the site exceeds 45 MB or the model's SHA-256 differs from the manifest; `.github/workflows/pages.yml` runs that test and deploys on pushes to `main` that touch `site/` or its data (path filters, `timeout-minutes`, `GITHUB_TOKEN` with `pages: write` and `id-token: write`, skipped with a notice if the repository is private); RESULTS.md holds the browser row; and the README's first line links the page with a screenshot.
+- [ ] M16: What is a teacher label worth in gold labels? — hypotheses and the confusion matrix's prior as fixed in evolution round 3; `make eval-audit` (`eval/audit.py`) on cached frozen embeddings, replaying `eval/labels/`: k in {50, 100, 200, 400, 800} audited gold labels x {gold alone, override, loss correction} x 10 draws on both M8 datasets, kappa against gold on the official test splits with intervals over draws and test rows, paired against teacher-only and gold-only, with the second prior as a sensitivity row. Done when `eval/results/audit-<dataset>-qwen2.5-3b/` and a generated RESULTS.md table hold every cell, the exchange rate (the gold-label count whose curve crosses the teacher's 2,000) and the k from which the teacher's labels stop helping with their intervals, each hypothesis is marked, the loss correction is unit-tested against a hand-computed three-class case, and the README says what the result means for spending a labelling budget.

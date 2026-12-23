@@ -685,7 +685,7 @@ Planned in PLAN.md, evolution round 3:
 
 - [ ] M14: does fine-tuning earn its cost at 2,000 labels? A frozen sentence encoder with a
   linear head as a third student beside ModernBERT, on gold and on the local teacher's labels,
-  confirmed on test rows no earlier run touched (`make eval-probe`)
+  paired on Banking77's test split and set beside MTEB and Casanueva et al. (`make eval-probe`)
 - [ ] M15: the student in a browser tab: a GitHub Pages site where the int8 student answers
   typed input through `onnxruntime-web`, with its latency, the cascade's decision and the
   teacher's committed label for the nearest example
