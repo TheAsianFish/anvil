@@ -681,6 +681,17 @@ Planned in PLAN.md, evolution round 2:
   student flags the teacher's errors at AUROC about 0.7 against 0.9 for uniform noise,
   because systematic class confusions look like real labels; see Results)
 
+Planned in PLAN.md, evolution round 3:
+
+- [ ] M14: does fine-tuning earn its cost at 2,000 labels? A frozen sentence encoder with a
+  linear head as a third student beside ModernBERT, on gold and on the local teacher's labels,
+  confirmed on test rows no earlier run touched (`make eval-probe`)
+- [ ] M15: the student in a browser tab: a GitHub Pages site where the int8 student answers
+  typed input through `onnxruntime-web`, with its latency, the cascade's decision and the
+  teacher's committed label for the nearest example
+- [ ] M16: what is a teacher label worth in gold labels? A small audited set used alone, as
+  overrides and as a confusion-matrix loss correction (`make eval-audit`)
+
 Still open, each needing a key or the owner's own code:
 
 - **Claude parity.** Buy the labels (about $0.65 with Haiku 5.5 for classification and
