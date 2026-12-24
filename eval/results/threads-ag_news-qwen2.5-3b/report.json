@@ -1,0 +1,132 @@
+{
+  "dataset": "ag_news",
+  "teacher": "qwen2.5:3b",
+  "student": {
+    "model": "sentence-transformers/all-MiniLM-L6-v2",
+    "max_length": 64,
+    "epochs": 1,
+    "min_steps": 0,
+    "batch_size": 16,
+    "learning_rate": 0.0005,
+    "seed": 0,
+    "grad_accum": 1,
+    "warmup_ratio": 0.1,
+    "weight_decay": 0.01,
+    "max_grad_norm": 1.0,
+    "amp": "auto",
+    "validation_fraction": 0.0,
+    "patience": 2,
+    "lora": {
+      "r": 16,
+      "alpha": 32,
+      "dropout": 0.05,
+      "target_modules": [
+        "q_proj",
+        "k_proj",
+        "v_proj",
+        "o_proj",
+        "gate_proj",
+        "up_proj",
+        "down_proj"
+      ]
+    },
+    "max_new_tokens": 128
+  },
+  "steps": 40,
+  "conditions": [
+    {
+      "condition": "4 threads",
+      "threads": 4,
+      "environment": {},
+      "runs": [
+        {
+          "sha256": "df9a4bd565748f8578c390ac213f3eb61b27da11f0d72e005ee96afa84abcb92",
+          "steps": 40,
+          "last_loss": 0.6775926776230335,
+          "seconds": 26.8,
+          "threads": 4,
+          "kernels": "AVX512"
+        }
+      ]
+    },
+    {
+      "condition": "4 threads, again",
+      "threads": 4,
+      "environment": {},
+      "runs": [
+        {
+          "sha256": "df9a4bd565748f8578c390ac213f3eb61b27da11f0d72e005ee96afa84abcb92",
+          "steps": 40,
+          "last_loss": 0.6775926776230335,
+          "seconds": 27.1,
+          "threads": 4,
+          "kernels": "AVX512"
+        }
+      ]
+    },
+    {
+      "condition": "4 threads, sharing the CPU with an identical training",
+      "threads": 4,
+      "environment": {},
+      "runs": [
+        {
+          "sha256": "df9a4bd565748f8578c390ac213f3eb61b27da11f0d72e005ee96afa84abcb92",
+          "steps": 40,
+          "last_loss": 0.6775926776230335,
+          "seconds": 217.8,
+          "threads": 4,
+          "kernels": "AVX512"
+        },
+        {
+          "sha256": "df9a4bd565748f8578c390ac213f3eb61b27da11f0d72e005ee96afa84abcb92",
+          "steps": 40,
+          "last_loss": 0.6775926776230335,
+          "seconds": 217.8,
+          "threads": 4,
+          "kernels": "AVX512"
+        }
+      ]
+    },
+    {
+      "condition": "2 threads",
+      "threads": 2,
+      "environment": {},
+      "runs": [
+        {
+          "sha256": "4de6f23f1364e8129f3fe8aaa269c1112058485620e0c0bcc298cdc977c0eb80",
+          "steps": 40,
+          "last_loss": 0.6775907076895237,
+          "seconds": 22.2,
+          "threads": 2,
+          "kernels": "AVX512"
+        }
+      ]
+    },
+    {
+      "condition": "4 threads, AVX2 kernels only",
+      "threads": 4,
+      "environment": {
+        "ATEN_CPU_CAPABILITY": "avx2",
+        "ONEDNN_MAX_CPU_ISA": "AVX2",
+        "MKL_ENABLE_INSTRUCTIONS": "AVX2"
+      },
+      "runs": [
+        {
+          "sha256": "6387e214f5b8ccbc900e169fadaa0165283f2c924b77694edab9f7a0a77b5b8a",
+          "steps": 40,
+          "last_loss": 0.6775912299752236,
+          "seconds": 27.1,
+          "threads": 4,
+          "kernels": "AVX2"
+        }
+      ]
+    }
+  ],
+  "same_weights_as_first": {
+    "4 threads": true,
+    "4 threads, again": true,
+    "4 threads, sharing the CPU with an identical training": true,
+    "2 threads": false,
+    "4 threads, AVX2 kernels only": false
+  }
+}

@@ -40,10 +40,17 @@ directory under `eval/results/`.
 | `generate-wikisql-gold` | eval-generate | gold | `python -m eval.generate wikisql --teacher gold` | `795cc7d` | 1h 43m 21s | $0.00 |
 | `noise-ag_news-qwen2.5-3b` | eval-noise | qwen2.5:3b | `python -m eval.noise ` | `e25575f` | 1h 17m 14s | $0.00 |
 | `noise-banking77-qwen2.5-3b` | eval-noise | qwen2.5:3b | `python -m eval.noise ` | `e25575f` | 1h 11m 30s | $0.00 |
+| `pooling-ag_news-gold` | eval-probe | gold | `python -m eval.probe --pooling` | `ddf85ea` | 1m 31s | $0.00 |
+| `pooling-banking77-gold` | eval-probe | gold | `python -m eval.probe --pooling` | `ddf85ea` | 2m 05s | $0.00 |
+| `probe-ag_news-gold` | eval-probe | gold | `python -m eval.probe` | `115ff48` | 1m 19s | $0.00 |
+| `probe-ag_news-qwen2.5-3b` | eval-probe | qwen2.5:3b | `python -m eval.probe` | `115ff48` | 1m 19s | $0.00 |
+| `probe-banking77-gold` | eval-probe | gold | `python -m eval.probe` | `115ff48` | 2m 07s | $0.00 |
+| `probe-banking77-qwen2.5-3b` | eval-probe | qwen2.5:3b | `python -m eval.probe` | `115ff48` | 2m 07s | $0.00 |
 | `select-synthetic` | eval-select | n/a | `python -m eval.select_study` | `c1a7a44` | 0m 25s | $0.00 |
 | `shift-banking77-gold` | eval-shift | gold | `python -m eval.shift --teacher gold` | `773e679` | 10m 59s | $0.00 |
 | `spike-onnx-export` | spike-onnx | n/a | `uv run python eval/spikes/onnx_export_spike.py --out eval/results/spike-onnx-export` | `94389b5` | 5m 10s | $0.00 |
-| **Total (26 runs)** | | | | | 13h 49m 21s | $0.00 |
+| `threads-ag_news-qwen2.5-3b` | eval-threads | qwen2.5:3b | `python -m eval.threads` | `5bacf0a` | 5m 49s | $0.00 |
+| **Total (33 runs)** | | | | | 14h 05m 38s | $0.00 |
 
 Dollars are the sum of the `usage` of each teacher call, priced in `anvil/teacher/pricing.py`; a run whose teacher is `gold` makes no calls and costs $0. Wall time is the invocation's `wall_seconds`; for the frontier runs that is the figure the frontier section below treats as the run's time, and the training + selection time it also lists is not added again. A run that resumed an earlier invocation counts only its own. Totals skip runs that did not record a field.
 <!-- END generated:ledger -->
@@ -417,10 +424,13 @@ Findings, against the plan's hypotheses:
   predicts the same label on 426 of 496 (Banking77) and 450 of 477 (AG News) held-out inputs.
   On AG News it scores 0.697 against the reference's 0.655 (+0.042 [0.017, 0.068]), outside
   the paired interval, which counts only which test inputs were drawn and not training
-  randomness. M9 already found students that do not reproduce across CPUs. This is the same
-  machine type, and the likely cause (not tested) is thread scheduling while the two flag
-  processes shared the CPU. So the "minus the unfiltered reference" column is confounded by
-  that drift, the same-invocation lines above are the comparisons to read, and differences of
+  randomness. I first blamed two processes sharing the CPU; the hash check below rules that
+  out. 40 same-seed steps end at bit-identical weights at 4 threads alone, again, and with a
+  second training on the same cores (8 times slower); 2 threads, or the AVX2 kernels in
+  place of the AVX-512 ones, end at different weights. Neither run recorded its thread count
+  or CPU model, so whether it was one of those two or something else cannot be recovered; M9 already found
+  students that do not reproduce across CPUs. So the "minus the unfiltered reference" column is
+  confounded by that drift, the same-invocation lines above are the comparisons to read, and differences of
   a few hundredths on AG News sit inside training noise (`eval-noise`'s teacher seeds span
   0.655-0.688 there, against 0.501-0.509 on Banking77).
 - **So, is the student a third option to gold labels or a better teacher?** Partly. It can
@@ -429,6 +439,226 @@ Findings, against the plan's hypotheses:
   with gold. But it cannot see the errors that matter most, the teacher's systematic
   confusions, and on AG News it buys nothing. It is a triage list for a human reviewer, not a
   replacement for gold.
+
+### Is a same-seed training reproducible? (M14)
+
+`make eval-threads` (`python -m eval.threads`): the check the previous section relies on. One
+condition changes per row; every training is a new process.
+
+<!-- BEGIN generated:threads -->
+- Raw output: `eval/results/threads-ag_news-qwen2.5-3b/` (`report.json`, `meta.json`); command `python -m eval.threads` at `5bacf0a`; 4 CPUs (AMD EPYC 9V74 80-Core Processor); wall 5m 49s
+- 40 steps of `all-MiniLM-L6-v2` on ag_news under `qwen2.5:3b`'s labels, seed 0, a new process each time
+
+| Condition | SHA-256 of the final weights | Last-epoch loss | Training time | Same weights as the first |
+|---|---|---|---|---|
+| 4 threads | `df9a4bd56574` | 0.6775927 | 26.8 s | yes |
+| 4 threads, again | `df9a4bd56574` | 0.6775927 | 27.1 s | yes |
+| 4 threads, sharing the CPU with an identical training | `df9a4bd56574`, `df9a4bd56574` | 0.6775927, 0.6775927 | 217.8 s, 217.8 s | yes |
+| 2 threads | `4de6f23f1364` | 0.6775907 | 22.2 s | **no** |
+| 4 threads, AVX2 kernels only | `6387e214f5b8` | 0.6775912 | 27.1 s | **no** |
+<!-- END generated:threads -->
+
+- Sharing the CPU changes the time, not the weights. The number of threads and the
+  instruction set change both the way sums are split and the last bits of the result, and
+  training amplifies those bits.
+- Limits: 40 steps, not a full run, on one machine. The AVX2 row stands in for a CPU without
+  AVX-512 by restricting the kernels PyTorch, oneDNN and MKL may use; it is not a second chip.
+
+### Does fine-tuning earn its cost at 2,000 labels? (M14)
+
+`make eval-probe` (`python -m eval.probe`): `all-MiniLM-L6-v2` frozen at revision `8b3219a`,
+mean-pooled to a unit vector, with a multinomial logistic head on the same 2,000 pool labels
+the fine-tuned students were trained on. The regularisation is chosen by 5-fold
+cross-validation on the pool; nothing is chosen on held-out or test rows. Intervals are 95%
+percentile bootstrap over inputs (1,000 resamples), paired where two students answer the same
+inputs; an interval that includes zero is reported as "no difference detected".
+
+Findings:
+
+- **On Banking77 fine-tuning did not earn its cost.** On the 3,079 test rows the frozen
+  encoder scores 0.889 kappa with gold against the served ModernBERT's 0.851, +0.038 [+0.026,
+  +0.049] paired, and +0.040 without the 182 near duplicates of the sample. The probe had never
+  been scored on those rows. The head takes 22 seconds (embedding, cross-validation and fit);
+  ModernBERT took 55 minutes in its own run, on another machine.
+- **Freezing alone does not explain it.** The same MiniLM fine-tuned on the same labels scores
+  0.830-0.848 on held-out against the frozen 0.883, and all three paired intervals exclude zero.
+  That control changes two things, though: it is fine-tuned, and it classifies from the [CLS]
+  pooler where the probe averages the tokens. A frozen head on the pooler's output scores 0.853,
+  0.031 [0.008, 0.055] below the mean and with no difference detected from any fine-tuned seed
+  (pooling table below). So most of the gap to the control is the pooling this encoder was
+  trained for. I have not fine-tuned a MiniLM with a mean-pooled head.
+- **On AG News it is a tie at best.** The probe is within 0.01 of ModernBERT's seed 0
+  (no difference detected), which is what (b) registered. ModernBERT's seed 1 scored 0.896,
+  0.045 above the probe; that run kept no predictions, so it cannot be paired, but against it
+  (b) would have failed. All three fine-tuned MiniLM seeds are also slightly ahead.
+- **On a noisy teacher's labels no difference between the probe and ModernBERT is detected**,
+  in either direction: +0.024 on Banking77, -0.035 on AG News, both intervals crossing zero.
+  The probe ends near its teacher (0.564 against 0.544, and 0.661 against 0.719), far below
+  the 0.883 and 0.852 that gold labels buy: label quality is the ceiling, not the student.
+  Fine-tuned MiniLM is the exception, 0.055 to 0.064 below its frozen self on Banking77. A
+  model free to change every weight can fit wrong labels more closely; I did not test that
+  this is why.
+- **No labels at all is a serious baseline.** Picking the label whose name is nearest scores
+  0.591 on Banking77 against 0.544 for `qwen2.5:3b` (no difference detected). On AG News names
+  alone lose badly (0.524 against 0.719), but the names with the one-line descriptions already
+  in the task spec reach 0.687, again with no difference detected from the teacher. The
+  description row was not part of hypothesis (d).
+- **The confidence is usable.** At the `exact` 0.9 threshold the gold head answers 92.3% of
+  Banking77 held-out inputs (ModernBERT 80.8%) and 93.0% of the test split, where kappa on the
+  answered inputs is 0.922 [0.913, 0.932]. The teacher-trained head answers 46.0% of the test
+  split at 0.787 with gold: the threshold promises agreement with the teacher, not with the
+  truth, as M13 found.
+- **One 23.3 MB int8 file serves all four heads** with nothing excluded from quantization
+  (ModernBERT needed 22 layers kept in fp32 and is 211 MB). The gate holds because it is asked
+  of the answered inputs: over all inputs int8 changes 2 to 7% of answers, on the ones the
+  cascade answers at most 1%. Sent one at a time, the way a server or browser sends them,
+  the agreement is about the same.
+
+What the claim is, and is not:
+
+- It is "at 2,000 labels, with the defaults ModernBERT was trained with". ModernBERT's learning
+  rate and epochs were never tuned, while the head's one parameter is cross-validated. ModernBERT
+  also held back 10% of its labels to pick an epoch, and the head uses all 2,000.
+- That a frozen sentence encoder beats fine-tuned BERT with few labels per class is a known
+  result (Casanueva et al., arXiv 2003.04807). What was missing was the row in my parity tables.
+  SetFit (arXiv 2209.11055) is not evidence for it: it fine-tunes the sentence encoder
+  contrastively before fitting the head. Casanueva et al. have fine-tuned BERT-large passing the
+  frozen encoders only on the full split, and mine lands the same way: 93.02 against their 93.66.
+- The held-out rows repeat a pilot, so they are replications. The test-split rows are the
+  confirmation. ModernBERT's test answers come from the student `make eval-shift` served,
+  a retraining of seed 0 on another machine, not the exact weights of the held-out row.
+- The harness ran twice. The first run (at `5bacf0a`) matched one of MTEB's ten fits, because
+  mteb seeds NumPy again before each and I had not; the second fixes that and the BLAS thread
+  count. Every head's answer on every input, and every verdict, is the same in both.
+
+How the outside rows differ from mine:
+
+- MTEB: no difference left. Same dataset revision, encoder revision, 256-token limit, sampling
+  and seed, `LogisticRegression(max_iter=100)`; all ten fits agree to the row. It is a check of
+  the embeddings and the scoring, not a result. It uses 8 examples per label and no
+  cross-validation, so its 0.8004 is not comparable with the 2,000-label rows.
+- Casanueva et al. (Table 3, quoted, not re-run): same test rows and metric. Their 10- and
+  30-example subsets are not mine (I average five random balanced draws), their frozen rows use
+  a 512-unit MLP with dropout 0.75 on 2020 encoders, mine a linear head whose regularisation is
+  cross-validated, and their fine-tuned row is BERT-large. My row is 0.3 to 0.6 points below
+  their best frozen one at every size. Against their fine-tuned BERT it is above at 10
+  examples (on other subsets, so read it as a pattern, not a win), level at 30 and below on
+  the full split.
+
+Has the encoder seen these datasets? Its model card lists its training sets (32 rows): Reddit
+comments, S2ORC (three rows), WikiAnswers, PAQ, Stack Exchange (six rows), MS MARCO, GOOAQ,
+Yahoo Answers (three rows), Code Search, COCO, SPECTER, SearchQA, Eli5, Flickr 30k, AllNLI,
+Sentence Compression, Wikihow, Altlex, Quora Question Triplets, Simple Wikipedia, Natural
+Questions, SQuAD2.0 and TriviaQA. Neither Banking77 nor AG News is there, so neither was a
+named training set. That does not rule out the texts: Reddit, MS MARCO and Sentence Compression
+can contain the same news stories, Stack Exchange and Quora similar banking questions, and the
+card is not complete (the repository's `data_config.json` also names `amazon-qa-train-pairs`,
+which the card omits). So "not listed", not "unseen".
+
+<!-- BEGIN generated:probe -->
+- Raw output: `eval/results/probe-ag_news-gold/`, `eval/results/probe-ag_news-qwen2.5-3b/`, `eval/results/probe-banking77-gold/`, `eval/results/probe-banking77-qwen2.5-3b/` (`report.json`, `meta.json`, `logits.npz`, `head.npz`)
+- Command: `python -m eval.probe` at `115ff48`; 4 CPUs (AMD EPYC 9V74 80-Core Processor); wall 6m 52s for all rows; $0
+
+Hypotheses (a) to (f), committed in PLAN.md before the run:
+
+| | Claim | Run | Measured | Verdict |
+|---|---|---|---|---|
+| (a) | Confirmation: on Banking77's test split the gold probe beats the committed ModernBERT by at least 0.02 kappa, paired interval above zero | banking77, `gold` | +0.038 [+0.026, +0.049]; without near duplicates +0.040 [+0.028, +0.052] | **held** |
+| (b) | Replication on the held-out ids, gold labels: at least +0.02 over ModernBERT on Banking77, within 0.03 either way on AG News | ag_news, `gold` | +0.008 [-0.031, +0.047], no difference detected | **held** |
+| (b) | Replication on the held-out ids, gold labels: at least +0.02 over ModernBERT on Banking77, within 0.03 either way on AG News | banking77, `gold` | +0.041 [+0.012, +0.072] | **held** |
+| (c) | On the teacher's labels the probe and ModernBERT differ against gold by less than 0.03 (Banking77) and 0.05 (AG News) | ag_news, `qwen2.5:3b` | -0.035 [-0.068, +0.004], no difference detected | **held** |
+| (c) | On the teacher's labels the probe and ModernBERT differ against gold by less than 0.03 (Banking77) and 0.05 (AG News) | banking77, `qwen2.5:3b` | +0.024 [-0.002, +0.053], no difference detected | **held** |
+| (d) | The label-name lookup is at or above the teacher on Banking77 and below it on AG News | ag_news, `qwen2.5:3b` | -0.195 [-0.260, -0.137] | **held** |
+| (d) | The label-name lookup is at or above the teacher on Banking77 and below it on AG News | banking77, `qwen2.5:3b` | +0.047 [-0.002, +0.094], no difference detected | **held** |
+| (e) | The int8 encoder, nothing excluded, costs at most 0.02 kappa and keeps 0.98 agreement with fp32 on the answered inputs | ag_news, `gold` | kappa cost +0.000, agreement on answered 100.0% | **held** |
+| (e) | The int8 encoder, nothing excluded, costs at most 0.02 kappa and keeps 0.98 agreement with fp32 on the answered inputs | ag_news, `qwen2.5:3b` | kappa cost -0.012, agreement on answered 100.0% | **held** |
+| (e) | The int8 encoder, nothing excluded, costs at most 0.02 kappa and keeps 0.98 agreement with fp32 on the answered inputs | banking77, `gold` | kappa cost +0.002, agreement on answered 99.0% | **held** |
+| (e) | The int8 encoder, nothing excluded, costs at most 0.02 kappa and keeps 0.98 agreement with fp32 on the answered inputs | banking77, `qwen2.5:3b` | kappa cost -0.002, agreement on answered 100.0% | **held** |
+| (f) | At the `exact` 0.9 threshold the gold probe answers at least 80% of Banking77's held-out inputs and keeps kappa 0.9 on the test split | banking77, `gold` | answers 92.3%; kappa 0.922 on the test split's answered inputs | **held** |
+
+Held-out inputs (the ids the pilot saw), kappa with gold. The paired columns are the probe minus each committed fine-tuned student on the same inputs, one entry per seed:
+
+| Dataset | Trained on | Probe | Probe vs its teacher | Teacher itself | Fine-tuned ModernBERT | Probe minus ModernBERT | Fine-tuned MiniLM | Probe minus fine-tuned MiniLM |
+|---|---|---|---|---|---|---|---|---|
+| ag_news (477) | `gold` | 0.852 [0.815, 0.888] | same | - | 0.844 / 0.896 | +0.008 [-0.031, +0.047]; n/a (no predictions kept) | 0.863 / 0.869 / 0.857 | -0.011 [-0.047, +0.022]; -0.017 [-0.056, +0.020]; -0.006 [-0.037, +0.025] |
+| ag_news (477) | `qwen2.5:3b` | 0.661 [0.613, 0.709] | 0.807 [0.763, 0.847] | 0.719 [0.672, 0.764] | 0.696 | -0.035 [-0.068, +0.004] | 0.655 / 0.686 / 0.688 | +0.006 [-0.030, +0.046]; -0.025 [-0.062, +0.014]; -0.027 [-0.064, +0.012] |
+| banking77 (496) | `gold` | 0.883 [0.854, 0.910] | same | - | 0.842 / 0.842 | +0.041 [+0.012, +0.072]; +0.041 [+0.014, +0.068] | 0.846 / 0.848 / 0.830 | +0.037 [+0.010, +0.064]; +0.035 [+0.010, +0.061]; +0.053 [+0.027, +0.080] |
+| banking77 (496) | `qwen2.5:3b` | 0.564 [0.519, 0.610] | 0.699 [0.656, 0.740] | 0.544 [0.501, 0.586] | 0.540 | +0.024 [-0.002, +0.053] | 0.501 / 0.501 / 0.509 | +0.063 [+0.035, +0.092]; +0.064 [+0.033, +0.092]; +0.055 [+0.022, +0.086] |
+
+Official test splits, kappa with gold (never scored by a probe before this run):
+
+| Dataset | Trained on | Rows | Probe | ModernBERT (gold, committed logits) | Probe minus ModernBERT | Same answer |
+|---|---|---|---|---|---|---|
+| ag_news | `gold` | 7600 | 0.831 [0.821, 0.842] | - | n/a | - |
+| ag_news | `gold` | 7573 (near duplicates of the sample removed) | 0.831 [0.821, 0.841] | - | n/a | - |
+| ag_news | `qwen2.5:3b` | 7600 | 0.667 [0.654, 0.680] | - | n/a | - |
+| ag_news | `qwen2.5:3b` | 7573 (near duplicates of the sample removed) | 0.667 [0.654, 0.680] | - | n/a | - |
+| banking77 | `gold` | 3079 | 0.889 [0.878, 0.900] | 0.851 [0.839, 0.865] | +0.038 [+0.026, +0.049] | 85.9% |
+| banking77 | `gold` | 2897 (near duplicates of the sample removed) | 0.887 [0.875, 0.899] | 0.847 [0.834, 0.859] | +0.040 [+0.028, +0.052] | 85.4% |
+| banking77 | `qwen2.5:3b` | 3079 | 0.597 [0.580, 0.616] | - | n/a | - |
+| banking77 | `qwen2.5:3b` | 2897 (near duplicates of the sample removed) | 0.595 [0.576, 0.613] | - | n/a | - |
+
+What the head and its training cost, and how much the choice of 2,000 gold rows moves the test number (five fresh draws):
+
+| Dataset | Trained on | C by 5-fold CV | Embedding the pool | CV and fit | Fine-tuning ModernBERT / MiniLM (their runs) | Five draws, test kappa: mean (range) |
+|---|---|---|---|---|---|---|
+| ag_news | `gold` | 1 | 28.4 s | 1.7 s | 34m 04s / 8m 31s | 0.832 (0.831-0.833) |
+| ag_news | `qwen2.5:3b` | 1 | 28.4 s | 1.5 s | 38m 39s / 8m 07s | - |
+| banking77 | `gold` | 10 | 14.4 s | 7.6 s | 55m 20s / 6m 01s | 0.886 (0.874-0.892) |
+| banking77 | `qwen2.5:3b` | 10 | 14.4 s | 11.6 s | 1h 06m 30s / 5m 55s | - |
+
+No labels at all: each held-out input gets the label whose text is nearest by cosine, against the teacher on the same inputs:
+
+| Dataset | Label text | Lookup vs gold | Teacher vs gold | Lookup minus teacher |
+|---|---|---|---|---|
+| ag_news | name | 0.524 [0.468, 0.576] | 0.719 [0.672, 0.764] | -0.195 [-0.260, -0.137] |
+| ag_news | name and description | 0.687 [0.634, 0.734] | 0.719 [0.672, 0.764] | -0.032 [-0.093, +0.023], no difference detected |
+| banking77 | name | 0.591 [0.549, 0.633] | 0.544 [0.501, 0.586] | +0.047 [-0.002, +0.094], no difference detected |
+
+Outside check 1, MTEB's protocol (accuracy on 3080 test rows, 10 fits on 8 examples per label): mine 0.8004, published 0.8004. Fit by fit (mine/published): 0.7981/0.7981, 0.8016/0.8016, 0.8130/0.8130, 0.8055/0.8055, 0.7919/0.7919, 0.8049/0.8049, 0.7909/0.7909, 0.7890/0.7890, 0.8091/0.8091, 0.8003/0.8003. The largest gap is 0 of 3080 rows.
+
+Outside check 2, accuracy (%) on all 3080 Banking77 test rows by training examples per intent, beside Casanueva et al. 2020 (Table 3, quoted, not re-run):
+
+| Model | 10 | 30 | Full |
+|---|---|---|---|
+| MiniLM-L6 frozen, linear head (this repo; few-shot is the mean (range) of 5 draws) | 84.93 (84.03-86.04) | 89.98 (89.71-90.42) | 93.02 |
+| BERT-large, fine-tuned (published) | 83.42 | 90.03 | 93.66 |
+| USE + ConveRT, frozen (published) | 85.19 | 90.57 | 93.36 |
+
+The `exact` rule's thresholds (chosen on held-out, agreement with the training labels' source), then the 0.9 one applied unchanged to the test split:
+
+| Dataset | Trained on | Temperature | Answers at 0.9 | Answers at 0.95 | Test: answers | Test: kappa with gold on answered |
+|---|---|---|---|---|---|---|
+| ag_news | `gold` | 0.640 | 83.9% | 59.7% | 82.1% [81.2%, 83.0%] | 0.909 [0.901, 0.918] |
+| ag_news | `qwen2.5:3b` | 0.703 | 78.2% | 57.9% | 78.1% [77.3%, 79.1%] | 0.744 [0.732, 0.756] |
+| banking77 | `gold` | 0.595 | 92.3% | 76.0% | 93.0% [92.0%, 93.9%] | 0.922 [0.913, 0.932] |
+| banking77 | `qwen2.5:3b` | 0.836 | 44.8% | 26.2% | 46.0% [44.2%, 47.6%] | 0.787 [0.766, 0.809] |
+
+One encoder graph for every head (pooled output, no head inside): 91.0 MB fp32, 23.3 MB int8 with nothing excluded; the int8 graph passed for every head and is kept. Single inputs are timed with tokenizer, graph and head on one thread:
+
+| Dataset | Head trained on | fp32 max logit diff | int8 agrees: all | int8 agrees: answered | int8 kappa cost | Gate | One at a time: agrees with fp32 | p50 int8 / fp32 |
+|---|---|---|---|---|---|---|---|---|
+| ag_news | `gold` | 3.8e-06 | 97.6% | 100.0% (426 runs) | +0.000 | pass | 96.9% | 6.1 / 13.6 ms |
+| ag_news | `qwen2.5:3b` | 3.3e-06 | 96.1% | 100.0% (397 runs) | -0.012 | pass | 95.8% | 6.1 / 13.6 ms |
+| banking77 | `gold` | 6.7e-06 | 96.5% | 99.0% (483 runs) | +0.002 | pass | 96.8% | 1.9 / 4.6 ms |
+| banking77 | `qwen2.5:3b` | 8.1e-06 | 93.4% | 100.0% (233 runs) | -0.002 | pass | 93.3% | 1.9 / 4.6 ms |
+<!-- END generated:probe -->
+
+What the same-encoder control changes besides freezing: the pooling, on the held-out ids under
+gold labels. Added after the results above, so exploratory, not a registered hypothesis.
+
+<!-- BEGIN generated:pooling -->
+- Raw output: `eval/results/pooling-ag_news-gold/`, `eval/results/pooling-banking77-gold/` (`report.json`, `meta.json`); command `python -m eval.probe --pooling` at `ddf85ea`; 4 CPUs (AMD EPYC 9V74 80-Core Processor)
+
+| Dataset | Frozen encoder read as | C | Kappa with gold | Mean minus this | This minus fine-tuned MiniLM, by seed |
+|---|---|---|---|---|---|
+| ag_news | mean of the tokens (the probe) | 1 | 0.852 [0.815, 0.888] | - | -0.011 [-0.047, +0.022]; -0.017 [-0.056, +0.020]; -0.006 [-0.037, +0.025] |
+| ag_news | [CLS] token | 3 | 0.838 [0.796, 0.875] | +0.014 [-0.019, +0.047] | -0.025 [-0.062, +0.011]; -0.031 [-0.070, +0.006]; -0.020 [-0.059, +0.017] |
+| ag_news | [CLS] through the checkpoint's pooler (what the fine-tuned MiniLM classifies from) | 3 | 0.840 [0.798, 0.878] | +0.011 [-0.023, +0.048] | -0.022 [-0.062, +0.017]; -0.028 [-0.067, +0.011]; -0.017 [-0.056, +0.022] |
+| banking77 | mean of the tokens (the probe) | 10 | 0.883 [0.854, 0.910] | - | +0.037 [+0.010, +0.064]; +0.035 [+0.010, +0.061]; +0.053 [+0.027, +0.080] |
+| banking77 | [CLS] token | 300 | 0.861 [0.832, 0.889] | +0.023 [-0.000, +0.047] | +0.014 [-0.012, +0.041]; +0.012 [-0.014, +0.041]; +0.031 [+0.002, +0.062] |
+| banking77 | [CLS] through the checkpoint's pooler (what the fine-tuned MiniLM classifies from) | 100 | 0.853 [0.820, 0.883] | +0.031 [+0.008, +0.055] | +0.006 [-0.020, +0.031]; +0.004 [-0.025, +0.031]; +0.023 [-0.008, +0.049] |
+<!-- END generated:pooling -->
 
 ### Label-count frontier: AG News and Banking77 (M3)
 

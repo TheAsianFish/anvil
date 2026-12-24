@@ -1843,6 +1843,9 @@ LEDGER_EVALS = (
     ("flag-", "eval-flag"),
     ("coverage-", "eval-coverage"),
     ("shift-", "eval-shift"),
+    ("probe-", "eval-probe"),
+    ("pooling-", "eval-probe"),
+    ("threads-", "eval-threads"),
     ("spike-onnx", "spike-onnx"),
 )
 """Directory-name prefixes and the `make` target that writes them."""
@@ -2066,6 +2069,315 @@ def render_shift(runs: list[tuple[str, Report, Report]]) -> str:
     return "\n".join(out)
 
 
+_PROBE_CLAIMS = {
+    "a": "Confirmation: on Banking77's test split the gold probe beats the committed ModernBERT"
+    " by at least 0.02 kappa, paired interval above zero",
+    "b": "Replication on the held-out ids, gold labels: at least +0.02 over ModernBERT on"
+    " Banking77, within 0.03 either way on AG News",
+    "c": "On the teacher's labels the probe and ModernBERT differ against gold by less than 0.03"
+    " (Banking77) and 0.05 (AG News)",
+    "d": "The label-name lookup is at or above the teacher on Banking77 and below it on AG News",
+    "e": "The int8 encoder, nothing excluded, costs at most 0.02 kappa and keeps 0.98 agreement"
+    " with fp32 on the answered inputs",
+    "f": "At the `exact` 0.9 threshold the gold probe answers at least 80% of Banking77's"
+    " held-out inputs and keeps kappa 0.9 on the test split",
+}
+"""Hypotheses (a) to (f) of PLAN.md's evolution round 3, in the words of their bars."""
+
+
+def _detected(diff: Mapping[str, Any]) -> str:
+    return "" if diff["detected"] else ", no difference detected"
+
+
+def _probe_measured(key: str, m: Mapping[str, Any]) -> str:
+    if key == "e":
+        return (
+            f"kappa cost {m['kappa_cost']:+.3f}, agreement on answered"
+            f" {_pct(m['agreement_answered'])}"
+        )
+    if key == "f":
+        return (
+            f"answers {_pct(m['heldout_coverage'])}; kappa {_f(m['test_kappa_answered'])} on the"
+            " test split's answered inputs"
+        )
+    text = _signed(m["difference"]) + _detected(m["difference"])
+    fresh = m.get("without_near_duplicates")
+    return text + (f"; without near duplicates {_signed(fresh)}" if fresh else "")
+
+
+def _probe_fine_tuned(rows: list[Mapping[str, Any]], student: str) -> tuple[str, str]:
+    """The committed seeds of one fine-tuned student: kappas, and the probe's paired lead."""
+    mine = [r for r in rows if r["student"] == student]
+    kappas = " / ".join(_f(r["kappa_vs_gold"]) for r in mine)
+    leads = "; ".join(
+        _signed(r["probe_minus"]) if "probe_minus" in r else "n/a (no predictions kept)"
+        for r in mine
+    )
+    return kappas, leads
+
+
+def render_probe(runs: list[tuple[str, Report, Report]]) -> str:
+    """The frozen encoder with a linear head beside the fine-tuned students (`eval.probe`)."""
+    if not runs:
+        return "No probe run yet: `make eval-probe`.\n"
+    meta = runs[0][2]
+    out = [
+        "- Raw output: "
+        + ", ".join(f"`eval/results/{name}/`" for name, _, _ in runs)
+        + " (`report.json`, `meta.json`, `logits.npz`, `head.npz`)",
+        f"- Command: `{meta.get('command', '?')}` at {_commit(meta)}; {meta.get('cpus')} CPUs"
+        f" ({meta.get('cpu_model')}); wall"
+        f" {_duration(sum(float(m.get('wall_seconds', 0)) for _, _, m in runs))} for all rows; $0",
+        "",
+        "Hypotheses (a) to (f), committed in PLAN.md before the run:",
+        "",
+        "| | Claim | Run | Measured | Verdict |",
+        "|---|---|---|---|---|",
+    ]
+    marks = [
+        (h["id"], f"{r['source']['dataset']}, `{r['source']['teacher_model']}`", h)
+        for _, r, _ in runs
+        for h in r["hypotheses"]
+    ]
+    for key, run, h in sorted(marks, key=lambda x: str(x[0])):
+        out.append(
+            f"| ({key}) | {_PROBE_CLAIMS[key]} | {run} | {_probe_measured(key, h['measured'])}"
+            f" | {'**held**' if h['held'] else '**failed**'} |"
+        )
+    out += [
+        "",
+        "Held-out inputs (the ids the pilot saw), kappa with gold. The paired columns are the"
+        " probe minus each committed fine-tuned student on the same inputs, one entry per seed:",
+        "",
+        "| Dataset | Trained on | Probe | Probe vs its teacher | Teacher itself"
+        " | Fine-tuned ModernBERT | Probe minus ModernBERT | Fine-tuned MiniLM"
+        " | Probe minus fine-tuned MiniLM |",
+        "|---" * 9 + "|",
+    ]
+    for _, r, _ in runs:
+        src, held = r["source"], r["heldout"]
+        gold = src["teacher_kind"] == "gold"
+        bert = _probe_fine_tuned(r["fine_tuned"], "ModernBERT-base")
+        mini = _probe_fine_tuned(r["fine_tuned"], "all-MiniLM-L6-v2")
+        out.append(
+            f"| {src['dataset']} ({held['n']}) | `{src['teacher_model']}` | {_ci(held['vs_gold'])}"
+            f" | {'same' if gold else _ci(held['vs_teacher'])}"
+            f" | {'-' if gold else _ci(held['teacher_vs_gold'])}"
+            f" | {bert[0]} | {bert[1]} | {mini[0]} | {mini[1]} |"
+        )
+    out += [
+        "",
+        "Official test splits, kappa with gold (never scored by a probe before this run):",
+        "",
+        "| Dataset | Trained on | Rows | Probe | ModernBERT (gold, committed logits)"
+        " | Probe minus ModernBERT | Same answer |",
+        "|---" * 7 + "|",
+    ]
+    for _, r, _ in runs:
+        src, test = r["source"], r["test"]
+        rows = [("all", f"{test['n']}")]
+        if test["near_duplicates"]:
+            fresh_n = test["fresh"]["vs_gold"]["n"]
+            rows.append(("fresh", f"{fresh_n} (near duplicates of the sample removed)"))
+        for key, label in rows:
+            cell = test[key]
+            # A gold-trained ModernBERT is not the counterpart of a teacher-trained probe.
+            diff = cell.get("probe_minus_modernbert") if src["teacher_kind"] == "gold" else None
+            out.append(
+                f"| {src['dataset']} | `{src['teacher_model']}` | {label}"
+                f" | {_ci(cell['vs_gold'])}"
+                f" | {_ci(cell['modernbert_vs_gold']) if diff else '-'} | {_signed(diff)}"
+                f" | {_pct(diff['same_answer']) if diff else '-'} |"
+            )
+    out += [
+        "",
+        "What the head and its training cost, and how much the choice of 2,000 gold rows moves"
+        " the test number (five fresh draws):",
+        "",
+        "| Dataset | Trained on | C by 5-fold CV | Embedding the pool | CV and fit"
+        " | Fine-tuning ModernBERT / MiniLM (their runs) | Five draws, test kappa: mean"
+        " (range) |",
+        "|---" * 7 + "|",
+    ]
+    for _, r, _ in runs:
+        src, head = r["source"], r["head"]
+        times = {x["student"]: float(x["train_seconds"]) for x in reversed(r["fine_tuned"])}
+        draws = r.get("draws")
+        out.append(
+            f"| {src['dataset']} | `{src['teacher_model']}` | {head['c']:g}"
+            f" | {_f(head['pool_embedding_seconds'], 1)} s | {_f(head['seconds'], 1)} s"
+            f" | {_duration(times['ModernBERT-base'])} / {_duration(times['all-MiniLM-L6-v2'])}"
+            f" | {_range(draws['kappa_vs_gold']) if draws else '-'} |"
+        )
+    looked = [(r["source"]["dataset"], r["lookup"], r) for _, r, _ in runs if "lookup" in r]
+    if looked:
+        out += [
+            "",
+            "No labels at all: each held-out input gets the label whose text is nearest by"
+            " cosine, against the teacher on the same inputs:",
+            "",
+            "| Dataset | Label text | Lookup vs gold | Teacher vs gold | Lookup minus teacher |",
+            "|---" * 5 + "|",
+        ]
+        for dataset, rows_, r in looked:
+            for text, cell in rows_.items():
+                diff = cell["minus_teacher"]
+                out.append(
+                    f"| {dataset} | {text} | {_ci(cell['vs_gold'])}"
+                    f" | {_ci(r['heldout']['teacher_vs_gold'])}"
+                    f" | {_signed(diff)}{_detected(diff)} |"
+                )
+    for _, r, _ in runs:
+        if "outside" in r:
+            out += _outside_lines(r["outside"])
+    out += [
+        "",
+        "The `exact` rule's thresholds (chosen on held-out, agreement with the training labels'"
+        " source), then the 0.9 one applied unchanged to the test split:",
+        "",
+        "| Dataset | Trained on | Temperature | Answers at 0.9 | Answers at 0.95"
+        " | Test: answers | Test: kappa with gold on answered |",
+        "|---" * 7 + "|",
+    ]
+    for _, r, _ in runs:
+        src, full, test = r["source"], r["calibration"]["full"], r["threshold_on_test"]
+        out.append(
+            f"| {src['dataset']} | `{src['teacher_model']}` | {_f(full['0.9']['temperature'])}"
+            f" | {_pct(full['0.9']['coverage'])} | {_pct(full['0.95']['coverage'])}"
+            f" | {_pci(test['coverage']) if test else '-'}"
+            f" | {_eci(test.get('vs_gold')) if test else '-'} |"
+        )
+    first = runs[0][1]["export"]
+    kept = "passed for every head and is kept" if first["int8_kept"] else "failed and was dropped"
+    out += [
+        "",
+        f"One encoder graph for every head (pooled output, no head inside):"
+        f" {_f(first['fp32']['size_mb'], 1)} MB fp32, {_f(first['int8']['size_mb'], 1)} MB int8"
+        f" with nothing excluded; the int8 graph {kept}. Single inputs are timed with"
+        " tokenizer, graph and head on one thread:",
+        "",
+        "| Dataset | Head trained on | fp32 max logit diff | int8 agrees: all | int8 agrees:"
+        " answered | int8 kappa cost | Gate | One at a time: agrees with fp32"
+        " | p50 int8 / fp32 |",
+        "|---" * 9 + "|",
+    ]
+    for _, r, _ in runs:
+        src, e = r["source"], r["export"]
+        q, one = e["int8"], e["one_at_a_time"]
+        small = one.get("int8")
+        speed = f"{_f(small['p50_ms'], 1) if small else 'n/a'} / {_f(one['fp32']['p50_ms'], 1)} ms"
+        out.append(
+            f"| {src['dataset']} | `{src['teacher_model']}` | {_sci(e['fp32']['max_abs_diff'])}"
+            f" | {_pct(q['agreement'])} | {_pct(q['agreement_answered'])}"
+            f" ({q['answered']} runs) | {q['kappa_drop']:+.3f}"
+            f" | {'pass' if q['passed'] else 'fail'}"
+            f" | {_pct(small['agreement']) if small else 'n/a'}"
+            f" | {speed} |"
+        )
+    out.append("")
+    return "\n".join(out)
+
+
+_POOLINGS = {
+    "mean": "mean of the tokens (the probe)",
+    "cls": "[CLS] token",
+    "pooler": "[CLS] through the checkpoint's pooler (what the fine-tuned MiniLM classifies from)",
+}
+
+
+def render_pooling(runs: list[tuple[str, Report, Report]]) -> str:
+    """The frozen encoder under each pooling, gold labels (`eval.probe --pooling`)."""
+    if not runs:
+        return "No pooling run yet: `make eval-probe`.\n"
+    meta = runs[0][2]
+    out = [
+        "- Raw output: "
+        + ", ".join(f"`eval/results/{name}/`" for name, _, _ in runs)
+        + f" (`report.json`, `meta.json`); command `{meta.get('command', '?')}` at"
+        f" {_commit(meta)}; {meta.get('cpus')} CPUs ({meta.get('cpu_model')})",
+        "",
+        "| Dataset | Frozen encoder read as | C | Kappa with gold | Mean minus this"
+        " | This minus fine-tuned MiniLM, by seed |",
+        "|---" * 6 + "|",
+    ]
+    for _, r, _ in runs:
+        for key, row in r["poolings"].items():
+            lead = "-" if key == "mean" else _signed(row["mean_minus"])
+            tuned = "; ".join(_signed(x["probe_minus"]) for x in row["fine_tuned"])
+            out.append(
+                f"| {r['source']['dataset']} | {_POOLINGS[key]} | {row['c']:g}"
+                f" | {_ci(row['vs_gold'])} | {lead} | {tuned} |"
+            )
+    out.append("")
+    return "\n".join(out)
+
+
+def _outside_lines(outside: Mapping[str, Any]) -> list[str]:
+    mteb, casa = outside["mteb"], outside["casanueva"]
+    pairs = ", ".join(
+        f"{a:.4f}/{b:.4f}" for a, b in zip(mteb["accuracy"], mteb["published"], strict=True)
+    )
+    probe, published = casa["probe"], casa["published"]
+    columns = ("10", "30", "full")
+
+    def mine(key: str) -> str:
+        acc = {k: 100 * v for k, v in probe[key]["accuracy"].items()}
+        return _f(acc["mean"], 2) if key == "full" else _range(acc, 2)
+
+    out = [
+        "",
+        f"Outside check 1, MTEB's protocol (accuracy on {mteb['test_rows']} test rows,"
+        f" {mteb['fits']} fits on {mteb['examples_per_label']} examples per label): mine"
+        f" {mteb['mean']:.4f}, published {mteb['published_mean']:.4f}. Fit by fit"
+        f" (mine/published): {pairs}. The largest gap is {mteb['largest_fit_gap_rows']} of"
+        f" {mteb['test_rows']} rows.",
+        "",
+        f"Outside check 2, accuracy (%) on all {casa['test_rows']} Banking77 test rows by"
+        " training examples per intent, beside Casanueva et al. 2020 (Table 3, quoted, not"
+        " re-run):",
+        "",
+        "| Model | 10 | 30 | Full |",
+        "|---|---|---|---|",
+        "| MiniLM-L6 frozen, linear head (this repo; few-shot is the mean (range) of"
+        f" {casa['draws']} draws) | " + " | ".join(mine(c) for c in columns) + " |",
+    ]
+    for model, row in published.items():
+        out.append(f"| {model} (published) | " + " | ".join(_f(row[c], 2) for c in columns) + " |")
+    return out
+
+
+def render_threads(runs: list[tuple[str, Report, Report]]) -> str:
+    """Which conditions leave a same-seed training at the same weights (`eval.threads`)."""
+    if not runs:
+        return "No thread check yet: `make eval-threads`.\n"
+    out: list[str] = []
+    for name, r, meta in runs:
+        same = r["same_weights_as_first"]
+        out += [
+            f"- Raw output: `eval/results/{name}/` (`report.json`, `meta.json`); command"
+            f" `{meta.get('command', '?')}` at {_commit(meta)}; {meta.get('cpus')} CPUs"
+            f" ({meta.get('cpu_model')}); wall {_duration(float(meta.get('wall_seconds', 0)))}",
+            f"- {r['steps']} steps of `{_student_name(r['student']['model'])}` on"
+            f" {r['dataset']} under `{r['teacher']}`'s labels, seed {r['student']['seed']}, a new"
+            " process each time",
+            "",
+            "| Condition | SHA-256 of the final weights | Last-epoch loss | Training time"
+            " | Same weights as the first |",
+            "|---|---|---|---|---|",
+        ]
+        for row in r["conditions"]:
+            both = row["runs"]
+            out.append(
+                f"| {row['condition']}"
+                f" | {', '.join('`' + x['sha256'][:12] + '`' for x in both)}"
+                f" | {', '.join(f'{x["last_loss"]:.7f}' for x in both)}"
+                f" | {', '.join(_f(x['seconds'], 1) + ' s' for x in both)}"
+                f" | {'yes' if same[row['condition']] else '**no**'} |"
+            )
+        out.append("")
+    return "\n".join(out)
+
+
 def _first(*values: object) -> object:
     return next((v for v in values if v is not None), None)
 
@@ -2095,9 +2407,10 @@ def render_ledger(results_dir: Path) -> str:
         report = (
             json.loads(report_path.read_text(encoding="utf-8")) if report_path.exists() else {}
         )
+        named = report.get("teacher")
         teacher = _first(
             meta.get("teacher_model"),
-            (report.get("teacher") or {}).get("model"),
+            named.get("model") if isinstance(named, dict) else named,
             (report.get("source") or {}).get("teacher_model"),
         )
         wall = _first(meta.get("wall_seconds"), meta.get("wall_time_s"))
@@ -2166,6 +2479,9 @@ def blocks_for(results_dir: Path) -> dict[str, str]:
         "bench": render_bench(load_runs(results_dir, prefix="bench-")),
         "generate": render_generate(load_runs(results_dir, prefix="generate-")),
         "shift": render_shift(load_runs(results_dir, prefix="shift-")),
+        "probe": render_probe(load_runs(results_dir, prefix="probe-")),
+        "pooling": render_pooling(load_runs(results_dir, prefix="pooling-")),
+        "threads": render_threads(load_runs(results_dir, prefix="threads-")),
     }
 
 

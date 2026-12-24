@@ -124,6 +124,8 @@ files = [
     "eval/noise.py",
     "eval/shift.py",
     "eval/coverage.py",
+    "eval/probe.py",
+    "eval/threads.py",
 ]
 warn_unreachable = true
 

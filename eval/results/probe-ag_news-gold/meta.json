@@ -1,0 +1,23 @@
+{
+  "command": "python -m eval.probe",
+  "git_sha": "115ff48de5bb9d0a1cc8952eeabb0e0eaee83f24",
+  "git_dirty": false,
+  "anvil": "0.1.0",
+  "python": "3.12.16",
+  "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+  "cpus": 4,
+  "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+  "versions": {
+    "torch": "2.14.1+cpu",
+    "transformers": "5.20.1",
+    "tokenizers": "0.23.3",
+    "numpy": "2.5.4",
+    "scikit-learn": "1.9.1",
+    "onnxruntime": "1.31.0"
+  },
+  "teacher_model": "gold",
+  "n_resamples": 1000,
+  "wall_seconds": 79.3,
+  "spent_usd": 0.0,
+  "finished_at": "2026-12-24T04:53:00Z"
+}
