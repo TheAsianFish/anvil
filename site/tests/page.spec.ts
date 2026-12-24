@@ -78,6 +78,27 @@ test("saved answers show before the model, and if it never arrives", async ({ pa
   await expect(page.locator("#run-check")).toBeDisabled();
 });
 
+test("another task's answer never stays up while its files load or fail", async ({ page }) => {
+  await open(page);
+  await expect(part(page, "distilled", "label")).toHaveText("business");
+  let release = (): void => undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/banking77.bin*", async (route) => {
+    await held;
+    await route.fulfill({ status: 503 });
+  });
+  await page.locator('button[data-dataset="banking77"]').click();
+  await expect(page.locator('#answer[data-source="recorded"]')).toBeVisible();
+  await expect(part(page, "distilled", "label")).toHaveText("get_physical_card");
+  release();
+  await expect(page.locator("#status")).toContainText("could not run here");
+  await expect(part(page, "distilled", "label")).toHaveText("get_physical_card");
+  await page.unroute("**/banking77.bin*");
+  await page.locator('#examples button[data-kind="agree"]').click();
+  await expect(live(page)).toBeVisible();
+  await expect(page.locator("#status")).toHaveText("The model is running in this tab.");
+});
+
 test("a model file that does not match the manifest is refused", async ({ page }) => {
   await page.route("**/encoder.int8.onnx*", (route) => route.fulfill({ body: "not the model" }));
   await page.goto("./");

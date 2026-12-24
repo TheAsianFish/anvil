@@ -23,6 +23,8 @@ interface Recorded {
 const MODEL_URL = `${import.meta.env.BASE_URL}model/`;
 const BARS = 4;
 const TYPING_PAUSE_MS = 120;
+const RUNNING = "The model is running in this tab.";
+const TITLES: Record<DatasetName, string> = { ag_news: "News topics", banking77: "Banking requests" };
 
 function byId<T extends HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -51,6 +53,8 @@ let request = 0;
 let checking = false;
 let failed = false;
 const tasks = new Map<DatasetName, Promise<Task>>();
+/** Tasks whose files have arrived, so an answer for them can be live. */
+const ready = new Set<DatasetName>();
 
 const labelsOf = (name: DatasetName): string[] => generated[name].labels;
 const percent = (x: number): string => `${(100 * x).toFixed(1)}%`;
@@ -164,7 +168,10 @@ function taskFor(name: DatasetName): Promise<Task> {
   if (known) return known;
   if (!bundle) throw new Error("the manifest is not loaded yet");
   const loading = loadTask(bundle, name);
-  loading.catch(() => tasks.delete(name)); // a failed download can be tried again
+  loading.then(
+    () => ready.add(name),
+    () => tasks.delete(name), // a failed download can be tried again
+  );
   tasks.set(name, loading);
   return loading;
 }
@@ -183,16 +190,22 @@ async function update(): Promise<void> {
     clearAnswer();
     return;
   }
-  if (!student) {
+  if (!student || !ready.has(dataset)) {
+    // Never leave the other task's answer up while this one's files download.
     if (example) showRecorded(example);
     else clearAnswer();
-    return;
   }
+  if (!student) return;
   try {
     const task = await taskFor(dataset);
     if (mine !== request) return; // a newer text or task replaced this one
     const answer = await student.answer(task, text);
-    if (mine === request) showAnswer(answer, task.file.maxLength);
+    if (mine !== request) return;
+    showAnswer(answer, task.file.maxLength);
+    if (failed) {
+      failed = false;
+      statusLine.textContent = RUNNING;
+    }
   } catch (error) {
     if (mine === request) fail(error);
   }
@@ -255,7 +268,7 @@ async function compare(): Promise<void> {
     const whichDiffer =
       unsure === differ ? `The ${differ} that differ are` : `${unsure} of the ${differ} that differ are`;
     checkResult.textContent =
-      `${same.toLocaleString("en-US")} of ${answers.toLocaleString("en-US")} labels match Python` +
+      `${TITLES[name]}: ${same.toLocaleString("en-US")} of ${answers.toLocaleString("en-US")} labels match Python` +
       ` (${report.fixtures} inputs, two models).` +
       (differ > 0
         ? ` ${whichDiffer} too unsure to answer in both and would go to the teacher.`
@@ -301,7 +314,7 @@ async function start(): Promise<void> {
   student = loaded;
   window.anvilStart = { milliseconds: loaded.startMilliseconds };
   progress.hidden = true;
-  statusLine.textContent = "The model is running in this tab.";
+  statusLine.textContent = RUNNING;
   checkButton.disabled = false;
   await update();
 }
