@@ -29,15 +29,15 @@ with a LoRA adapter, trained on its own chat template and scored by
 execution match: the student's query and the teacher's run against the
 question's table in a sandboxed SQLite and must return the same rows.
 
-Status: **0.1.0, release-ready** (all thirteen milestones in [PLAN.md](PLAN.md):
-the seven that built the tool and six studies of its measurements). The
+Status: **0.1.0, release-ready** (fourteen milestones done in
+[PLAN.md](PLAN.md): the seven that built the tool and seven studies of its measurements). The
 package builds a wheel that installs into a clean venv and runs the demo
 (`make wheel-check`); the release workflow publishes to PyPI and GHCR when a
 GitHub release is published, and `anvil push` uploads a student to the
 Hugging Face Hub with a model card written from its measured numbers
 ([RELEASE.md](RELEASE.md)). No Claude label has been bought yet: most numbers
 below were measured with the dataset's gold labels standing in for the
-teacher, and the fallible-teacher rows (M8, M13) with `qwen2.5:3b`, a local
+teacher, and the fallible-teacher rows (M8, M13, M14) with `qwen2.5:3b`, a local
 open model served by Ollama. The runs that need a key are listed with their
 cost under "To measure" in [RESULTS.md](RESULTS.md).
 
@@ -270,6 +270,7 @@ flowchart LR
 | `anvil/export.py`, `anvil/runtime.py` | `torch.onnx` (dynamo) export with dynamic batch and sequence axes, fp32 parity gate through the serving tokenizer, opt-in int8 with the MLP down-projections in fp32; `OnnxStudent` loads a bundle with ONNX Runtime and `tokenizers`, never torch |
 | `anvil/serve.py` | `anvil serve`: FastAPI `/predict`, `/healthz`, `/metrics`; inputs under the threshold go to the teacher in one batch per request; every teacher failure degrades to the student's answer |
 | `eval/calibration.py`, `eval/export.py`, `eval/bench.py` | `make eval-calibration` (temperature, coverage, and the split study of whether a threshold holds on unseen inputs), `make eval-export` (parity and the int8 layer probe), `make bench` |
+| `anvil/students/frozen.py`, `eval/probe.py`, `eval/threads.py` | A frozen sentence encoder with linear heads and its head-less export (`export_encoder`); `make eval-probe` compares it with the fine-tuned students and two outside results, `make eval-threads` hashes the weights of same-seed trainings |
 | `anvil/chat.py`, `anvil/students/generator.py`, `anvil/train/generator.py` | The generation student: each answer placed in the model's own chat template with the prompt tokens masked, checked (the generation prompt is a token prefix, the answer ends at end-of-turn and decodes back to the teacher's text); `LoraGenerator` (PEFT LoRA on every linear layer, greedy decoding with every setting explicit; `tiny` is a random-init two-layer Qwen2 over bytes); early stopping on validation exact match |
 | `anvil/evaluate/sql.py`, `anvil/evaluate/judge.py`, `anvil/merge.py` | Execution match in an in-memory SQLite copy of the question's table (authorizer, step limit, case-insensitive text); a Claude judge on a seeded sample, compared item by item with execution match; the adapter merged into the base weights, kept only if it answers the probes exactly as the adapter did |
 | `eval/generate.py`, `eval/wikisql.py` | `make eval-generate` on WikiSQL: zero-shot baseline, rows-doubled check, slices, judge sample, merged export; `--rescore` scores stored queries again without retraining |
@@ -477,6 +478,11 @@ references that return nothing.
   wheel-check` resolves the wheel's dependency ranges in a fresh venv the way
   a user's `pip install` does, so a range that only works at the locked
   versions fails before a release does.
+- **A frozen encoder is exported without its head.** `export_encoder` ends the
+  graph at the pooled unit vector, so one 23 MB int8 file serves every task and
+  a new task is a small weight matrix. A vector has no right answer to gate on,
+  so the parity gates are read through each head: int8 may move the vector as
+  long as no answered input changes label.
 - **ONNX export goes through `torch.onnx`.** `optimum-onnx` 0.1 requires
   `transformers<4.58` and cannot be installed next to transformers 5; the M1
   spike in [docs/notes/onnx-export-spike.md](docs/notes/onnx-export-spike.md)
@@ -507,6 +513,32 @@ six tenths, which is what the
 active-selection and cascade milestones build on. Parity with Claude and the
 teacher's self-agreement ceiling are listed under "To measure" with their
 commands and cost (about $0.35 with Haiku 5.5).
+
+**Does fine-tuning earn its cost? (M14).** Not on Banking77 at 2,000 labels. A
+sentence encoder that is never trained (`all-MiniLM-L6-v2`, 23 MB in int8) with a
+linear head on the same labels beats the fine-tuned ModernBERT (211 MB) on the
+official test split. I registered the bar in PLAN.md before scoring it:
+
+| Kappa with gold | Frozen MiniLM + linear head | Fine-tuned ModernBERT | Difference [95% paired CI] |
+|---|---|---|---|
+| Banking77 test (3,079) | 0.889 | 0.851 | +0.038 [+0.026, +0.049] |
+| Banking77 held-out (496) | 0.883 | 0.842 | +0.041 [+0.012, +0.072] |
+| AG News held-out (477) | 0.852 | 0.844 (seed 1: 0.896) | +0.008 [-0.031, +0.047] |
+| Banking77 held-out, `qwen2.5:3b` labels | 0.564 | 0.540 | +0.024 [-0.002, +0.053] |
+| AG News held-out, `qwen2.5:3b` labels | 0.661 | 0.696 | -0.035 [-0.068, +0.004] |
+
+The head takes 22 seconds to fit, where ModernBERT took 55 minutes in its own run. The same
+MiniLM fine-tuned on the same labels scores 0.830-0.848 on Banking77, so it is the
+freezing that helps, not the encoder. ModernBERT ran with untuned defaults, and frozen
+encoders winning with few labels per class is a known result (SetFit; Casanueva et al. 2020);
+my parity tables were missing the row. On a noisy teacher's labels the choice of student
+makes no detectable difference: label quality is the ceiling.
+
+Two outside checks on Banking77's test split. My rerun of MTEB's protocol for this encoder
+matches its published accuracy on all ten fits, to the row (mean 0.8004). With 10, 30 and all
+examples per intent the probe reaches 84.9%, 90.0% and 93.0% accuracy, against 83.4%, 90.0%
+and 93.7% for fine-tuned BERT-large and 85.2%, 90.6% and 93.4% for the best frozen encoders in
+Casanueva et al. (quoted; their few-shot subsets and head differ from mine).
 
 **A fallible teacher (M8).** The same harness, sample and student with a teacher
 that can be wrong: `qwen2.5:3b` served by Ollama on the same CPU (weights pinned
@@ -681,11 +713,12 @@ Planned in PLAN.md, evolution round 2:
   student flags the teacher's errors at AUROC about 0.7 against 0.9 for uniform noise,
   because systematic class confusions look like real labels; see Results)
 
-Planned in PLAN.md, evolution round 3:
+Planned in PLAN.md, evolution round 3 (M14 built):
 
-- [ ] M14: does fine-tuning earn its cost at 2,000 labels? A frozen sentence encoder with a
-  linear head as a third student beside ModernBERT, on gold and on the local teacher's labels,
-  paired on Banking77's test split and set beside MTEB and Casanueva et al. (`make eval-probe`)
+- [x] M14: does fine-tuning earn its cost at 2,000 labels? A frozen sentence encoder with a
+  linear head beside the fine-tuned students (it beats ModernBERT on Banking77's test split by
+  0.038 kappa, ties it on AG News, and one 23 MB int8 encoder serves every head; MTEB's
+  published number reproduces to the row; see Results)
 - [ ] M15: the student in a browser tab: a GitHub Pages site where the int8 student answers
   typed input through `onnxruntime-web`, with its latency, the cascade's decision and the
   teacher's committed label for the nearest example
