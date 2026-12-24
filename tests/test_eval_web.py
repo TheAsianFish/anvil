@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import re
@@ -220,6 +221,17 @@ def test_the_page_names_only_results_that_exist() -> None:
             assert isinstance(value, dict), source
             value = value[key.replace("\\.", ".")]
         assert isinstance(value, int | float), source
+
+
+def test_the_deploy_runs_when_the_pages_data_changes() -> None:
+    """Every run the page reads is under a path filter of the workflow that publishes it."""
+    workflow = (web.SITE.parent / ".github/workflows/pages.yml").read_text(encoding="utf-8")
+    html = (web.SITE / "index.html").read_text(encoding="utf-8")
+    runs = {s.split("/")[0] for s in re.findall(r'data-figure="([^"]+)"', html)}
+    filters = re.findall(r'- "eval/results/([^/"]+)/\*\*"', workflow)
+    assert filters
+    for run in runs:
+        assert any(fnmatch.fnmatch(run, f) for f in filters), run
 
 
 def test_render_web_reports_flips_and_latency() -> None:
