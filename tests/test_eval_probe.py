@@ -18,7 +18,7 @@ from eval import calibration, probe, threads
 from eval.classify import CONFIG_DIR, RESULTS_DIR, load_config
 from eval.data import Sample
 from eval.noise import Pool
-from eval.render import _outside_lines, load_runs, render_probe, render_threads
+from eval.render import _outside_lines, load_runs, render_pooling, render_probe, render_threads
 
 LABELS = ["world", "sports", "business", "sci_tech"]
 WORDS = {
@@ -280,6 +280,21 @@ def test_probe_end_to_end(tiny_run: Path, capsys: pytest.CaptureFixture[str]) ->
     assert "0.900 / 0.900" in text  # ModernBERT's two seeds
 
 
+def test_pooling_run_compares_each_reading_with_the_mean(tiny_run: Path) -> None:
+    assert probe.main(["ag_news", "--pooling"]) == 0
+    assert not (tiny_run / "probe-ag_news-gold").exists()
+    report = json.loads((tiny_run / "pooling-ag_news-gold" / "report.json").read_text())
+    gold, rows = report["heldout"]["gold"], report["poolings"]
+    assert set(rows) == {"mean", "cls"}
+    kappas = {k: cohen_kappa(gold, row["predicted"]) for k, row in rows.items()}
+    for key, row in rows.items():
+        assert row["vs_gold"]["kappa"] == pytest.approx(kappas[key])
+        assert row["mean_minus"]["estimate"] == pytest.approx(kappas["mean"] - kappas[key])
+        assert [x["student"] for x in row["fine_tuned"]] == ["all-MiniLM-L6-v2"]
+    text = render_pooling(load_runs(tiny_run, prefix="pooling-"))
+    assert text.count("| ag_news |") == 2
+
+
 def test_render_probe_shows_the_outside_rows_beside_the_published_ones() -> None:
     spread = {"mean": 0.8, "min": 0.79, "max": 0.81}
     outside = {
@@ -333,6 +348,24 @@ def test_committed_report_follows_from_its_committed_logits(name: str, teacher: 
         gold = [str(g) for g in saved[f"{key}gold"]]
         answers = [str(a) for a in saved[f"{key}logits"].argmax(axis=1)]
         assert stats["vs_gold"]["kappa"] == pytest.approx(cohen_kappa(gold, answers))
+    # The paired differences behind (a) to (c), against ModernBERT's own committed answers.
+    labels = [str(x) for x in saved["labels"]]
+    gold = [labels[i] for i in saved["gold"]]
+    mine = [labels[i] for i in saved["logits"].argmax(axis=1)]
+    row = report["fine_tuned"][0]
+    source = json.loads((RESULTS_DIR / row["run"] / "report.json").read_text())["predictions"]
+    assert source["input_id"] == [str(i) for i in saved["input_ids"]]
+    lead = cohen_kappa(gold, mine) - cohen_kappa(gold, source["student"])
+    assert row["probe_minus"]["estimate"] == pytest.approx(lead)
+    if name == "banking77":
+        with np.load(RESULTS_DIR / "shift-banking77-gold" / "scores.npz") as shift:
+            assert list(shift["banking77_test.ids"]) == list(saved["test.ids"])
+            theirs = shift["banking77_test.logits"].argmax(axis=1).tolist()
+        answers = saved["test.logits"].argmax(axis=1).tolist()
+        truth = saved["test.gold"].tolist()
+        lead = cohen_kappa(truth, answers) - cohen_kappa(truth, theirs)
+        measured = report["test"]["all"]["probe_minus_modernbert"]["estimate"]
+        assert measured == pytest.approx(lead)
     assert (
         probe.verdicts(name, "gold" if teacher == "gold" else "qwen", report)
         == report["hypotheses"]

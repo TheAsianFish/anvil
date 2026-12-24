@@ -68,6 +68,19 @@ def test_truncation_length_is_the_callers(encoder: FrozenEncoder) -> None:
     assert np.abs(c - d).max() > 1e-3
 
 
+def test_poolings_read_the_same_forward_pass(encoder: FrozenEncoder) -> None:
+    import torch
+
+    got = encoder.embed_poolings(TEXTS, batch_size=5)
+    assert set(got) == {"mean", "cls"}  # the tiny ModernBERT has no pooler layer
+    np.testing.assert_allclose(got["mean"], encoder.embed(TEXTS), atol=1e-5)
+    enc = encoder.tokenizer([TEXTS[-1]], return_tensors="pt")
+    with torch.no_grad():
+        first = encoder.model(enc["input_ids"], enc["attention_mask"]).last_hidden_state[0, 0]
+    first = first.numpy()
+    np.testing.assert_allclose(got["cls"][-1], first / np.linalg.norm(first), atol=1e-5)
+
+
 def test_embed_nothing(encoder: FrozenEncoder) -> None:
     assert encoder.embed([]).shape == (0, encoder.dim)
 

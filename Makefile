@@ -95,6 +95,7 @@ eval-coverage: ## M10/M11 coverage of the bootstrap and count bounds and of the 
 
 eval-probe: ## M14 a frozen MiniLM with a linear head beside the fine-tuned students, MTEB and Casanueva et al. (minutes of CPU), then RESULTS.md
 	$(RUN) --group eval python -m eval.probe
+	$(RUN) --group eval python -m eval.probe --pooling
 	$(RUN) python -m eval.render
 
 eval-threads: ## M14 do two same-seed trainings end at the same weights? 4 threads twice, a shared CPU, 2 threads, AVX2 only (about 6 min), then RESULTS.md

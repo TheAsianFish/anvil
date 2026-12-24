@@ -1844,6 +1844,7 @@ LEDGER_EVALS = (
     ("coverage-", "eval-coverage"),
     ("shift-", "eval-shift"),
     ("probe-", "eval-probe"),
+    ("pooling-", "eval-probe"),
     ("threads-", "eval-threads"),
     ("spike-onnx", "spike-onnx"),
 )
@@ -2277,6 +2278,40 @@ def render_probe(runs: list[tuple[str, Report, Report]]) -> str:
     return "\n".join(out)
 
 
+_POOLINGS = {
+    "mean": "mean of the tokens (the probe)",
+    "cls": "[CLS] token",
+    "pooler": "[CLS] through the checkpoint's pooler (what the fine-tuned MiniLM classifies from)",
+}
+
+
+def render_pooling(runs: list[tuple[str, Report, Report]]) -> str:
+    """The frozen encoder under each pooling, gold labels (`eval.probe --pooling`)."""
+    if not runs:
+        return "No pooling run yet: `make eval-probe`.\n"
+    meta = runs[0][2]
+    out = [
+        "- Raw output: "
+        + ", ".join(f"`eval/results/{name}/`" for name, _, _ in runs)
+        + f" (`report.json`, `meta.json`); command `{meta.get('command', '?')}` at"
+        f" {_commit(meta)}; {meta.get('cpus')} CPUs ({meta.get('cpu_model')})",
+        "",
+        "| Dataset | Frozen encoder read as | C | Kappa with gold | Mean minus this"
+        " | This minus fine-tuned MiniLM, by seed |",
+        "|---" * 6 + "|",
+    ]
+    for _, r, _ in runs:
+        for key, row in r["poolings"].items():
+            lead = "-" if key == "mean" else _signed(row["mean_minus"])
+            tuned = "; ".join(_signed(x["probe_minus"]) for x in row["fine_tuned"])
+            out.append(
+                f"| {r['source']['dataset']} | {_POOLINGS[key]} | {row['c']:g}"
+                f" | {_ci(row['vs_gold'])} | {lead} | {tuned} |"
+            )
+    out.append("")
+    return "\n".join(out)
+
+
 def _outside_lines(outside: Mapping[str, Any]) -> list[str]:
     mteb, casa = outside["mteb"], outside["casanueva"]
     pairs = ", ".join(
@@ -2445,6 +2480,7 @@ def blocks_for(results_dir: Path) -> dict[str, str]:
         "generate": render_generate(load_runs(results_dir, prefix="generate-")),
         "shift": render_shift(load_runs(results_dir, prefix="shift-")),
         "probe": render_probe(load_runs(results_dir, prefix="probe-")),
+        "pooling": render_pooling(load_runs(results_dir, prefix="pooling-")),
         "threads": render_threads(load_runs(results_dir, prefix="threads-")),
     }
 

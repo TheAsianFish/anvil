@@ -636,6 +636,13 @@ One encoder graph for every head (pooled output, no head inside): 91.0 MB fp32, 
 | banking77 | `qwen2.5:3b` | 8.1e-06 | 93.4% | 100.0% (233 runs) | -0.002 | pass | 93.3% | 1.9 / 4.6 ms |
 <!-- END generated:probe -->
 
+What the same-encoder control changes besides freezing: the pooling, on the held-out ids under
+gold labels. Added after the results above, so exploratory, not a registered hypothesis.
+
+<!-- BEGIN generated:pooling -->
+No pooling run yet: `make eval-probe`.
+<!-- END generated:pooling -->
+
 ### Label-count frontier: AG News and Banking77 (M3)
 
 - Command: `make eval-frontier TEACHER=gold` (`python -m eval.frontier --teacher gold`, then

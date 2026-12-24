@@ -96,6 +96,31 @@ class FrozenEncoder:
             return np.zeros((0, self.dim), dtype=np.float32)
         return np.concatenate(out).astype(np.float32)
 
+    @torch.no_grad()
+    def embed_poolings(self, texts: Sequence[str], batch_size: int = 64) -> dict[str, FloatArray]:
+        """Unit vectors under each pooling the model offers: `mean` (what `embed` returns), `cls`
+        (the first token) and, if the checkpoint has one, `pooler` (the layer BERT's sequence
+        classifier reads)."""
+        out: dict[str, list[FloatArray]] = {}
+        for start in range(0, len(texts), batch_size):
+            batch = list(texts[start : start + batch_size])
+            enc = self.tokenizer(
+                batch,
+                padding=True,
+                truncation=True,
+                max_length=self.max_length,
+                return_tensors="pt",
+            )
+            got = self.model(input_ids=enc["input_ids"], attention_mask=enc["attention_mask"])
+            vectors = {"cls": got.last_hidden_state[:, 0]}
+            if getattr(got, "pooler_output", None) is not None:
+                vectors["pooler"] = got.pooler_output
+            out.setdefault("mean", []).append(self.embed(batch, batch_size))
+            for key, value in vectors.items():
+                unit = torch.nn.functional.normalize(value, p=2.0, dim=1)
+                out.setdefault(key, []).append(unit.float().numpy())
+        return {key: np.concatenate(parts) for key, parts in out.items()}
+
 
 @dataclass(frozen=True)
 class LinearHead:

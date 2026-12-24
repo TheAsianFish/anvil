@@ -781,9 +781,89 @@ def _versions() -> dict[str, str]:
     return {p: version(p) for p in packages}
 
 
+def _meta(command: str, provenance: Mapping[str, object], teacher: str, wall: float) -> Report:
+    return {
+        "command": command,
+        **provenance,
+        "anvil": __version__,
+        "python": platform.python_version(),
+        "platform": platform.platform(),
+        "cpus": os.cpu_count(),
+        "cpu_model": cpu_model(),
+        "versions": _versions(),
+        "teacher_model": teacher,
+        "n_resamples": N_RESAMPLES,
+        "wall_seconds": round(wall, 1),
+        "spent_usd": 0.0,
+        "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+
+
+def pooling_report(name: str, encoder: FrozenEncoder, settings: Settings) -> Report:
+    """The gold head on three readings of the same frozen encoder, on the held-out ids.
+
+    The fine-tuned MiniLM is not the probe with its weights unfrozen: transformers' BERT
+    classifier reads the [CLS] vector through the checkpoint's pooler layer, while the probe
+    averages the tokens, which is what the encoder was trained for. A frozen head on the
+    pooler's output changes only the freezing, and the mean against the pooler only the
+    pooling. Added after the first results, so it is not one of the registered hypotheses."""
+    pool = load_pool(name, settings)
+    cut = encoder.truncated_at(pool.spec.student.max_length)
+    ids = [it.id for it, _ in pool.heldout]
+    gold = [pool.data.gold[i] for i in ids]
+    x_pool = cut.embed_poolings([it.text for it, _ in pool.pool])
+    x_held = cut.embed_poolings([it.text for it, _ in pool.heldout])
+    fits = {key: fit_head(x, pool.pool_gold, pool.spec.label_names) for key, x in x_pool.items()}
+    answers = {key: fit.head.predict(x_held[key]) for key, fit in fits.items()}
+    return {
+        "source": {
+            "dataset": name,
+            "teacher_kind": "gold",
+            "teacher_model": "gold",
+            "student_model": f"{ENCODER} (frozen, linear head)",
+            "encoder_revision": REVISION,
+        },
+        "heldout": {"input_id": ids, "gold": gold},
+        "poolings": {
+            key: {
+                "c": fits[key].c,
+                "vs_gold": _pair_stats(gold, predicted, N_RESAMPLES, SEED),
+                "mean_minus": paired(gold, answers["mean"], predicted),
+                "fine_tuned": [
+                    row
+                    for row in fine_tuned_rows(name, "gold", ids, gold, predicted)
+                    if row["student"] == "all-MiniLM-L6-v2"
+                ],
+                "predicted": predicted,
+            }
+            for key, predicted in answers.items()
+        },
+    }
+
+
+def run_poolings(
+    names: Sequence[str], settings: Settings, command: str, provenance: Mapping[str, object]
+) -> None:
+    encoder = FrozenEncoder.load(ENCODER, 256, REVISION)
+    for name in names:
+        started = time.perf_counter()
+        report = pooling_report(name, encoder, settings)
+        out = RESULTS_DIR / f"pooling-{name}-gold"
+        out.mkdir(parents=True, exist_ok=True)
+        meta = _meta(command, provenance, "gold", time.perf_counter() - started)
+        (out / "report.json").write_text(json.dumps(report, indent=2) + "\n", "utf-8")
+        (out / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", "utf-8")
+        print(f"{name}: {out}")  # noqa: T201 - the final summary
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m eval.probe", description=__doc__)
     parser.add_argument("datasets", nargs="*", default=list(DATASETS))
+    parser.add_argument(
+        "--pooling",
+        action="store_true",
+        help="only compare the frozen encoder's poolings on the held-out ids (about a minute)",
+    )
     args = parser.parse_args(argv)
     unknown = sorted(set(args.datasets) - set(DATASETS))
     if unknown:
@@ -794,6 +874,9 @@ def main(argv: list[str] | None = None) -> int:
     command = f"python -m eval.probe {shown}".rstrip()
     provenance = git_provenance()
     try:
+        if args.pooling:
+            run_poolings(args.datasets, settings, command, provenance)
+            return 0
         encoder = FrozenEncoder.load(ENCODER, 256, REVISION)
         embed = Embedder(encoder, settings.home / "eval" / "probe")
         scored: list[Scored] = []
@@ -822,21 +905,7 @@ def main(argv: list[str] | None = None) -> int:
             # them, so each head is charged its share and the ledger's total stays the run's.
             heads = sum(x.name == s.name for x in scored)
             wall = seconds[s.name] / heads + export_seconds / len(scored)
-            meta = {
-                "command": command,
-                **provenance,
-                "anvil": __version__,
-                "python": platform.python_version(),
-                "platform": platform.platform(),
-                "cpus": os.cpu_count(),
-                "cpu_model": cpu_model(),
-                "versions": _versions(),
-                "teacher_model": s.teacher,
-                "n_resamples": N_RESAMPLES,
-                "wall_seconds": round(wall, 1),
-                "spent_usd": 0.0,
-                "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            }
+            meta = _meta(command, provenance, s.teacher, wall)
             (out / "report.json").write_text(json.dumps(s.report, indent=2) + "\n", "utf-8")
             (out / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", "utf-8")
             held = _at(s.report, "heldout", "vs_gold", "kappa")
