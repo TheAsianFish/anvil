@@ -1,6 +1,6 @@
 """`make eval-audit`: what is a teacher label worth in gold labels?
 
-The M8 datasets come with 2,000 pool labels from a local teacher that is wrong on 28% to 45% of
+The M8 datasets come with 2,000 pool labels from a local teacher that is wrong on 24% to 43% of
 them. Someone who can pay for k correct labels on the same pool can throw the teacher's away,
 write the correct ones over them, or use the correct ones to learn *how* the teacher errs. This
 study scores all three with M14's student (a frozen `all-MiniLM-L6-v2` and a linear head)
