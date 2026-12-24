@@ -91,7 +91,7 @@ def test_balanced_draw() -> None:
 
 def test_mteb_draws_follow_the_published_sampling_code() -> None:
     y = [f"c{i % 5}" for i in range(100)]
-    np.random.seed(42)
+    np.random.seed(42)  # the task's constructor
     idxs = np.arange(len(y))
     expected = []
     for _ in range(3):
@@ -103,6 +103,7 @@ def test_mteb_draws_follow_the_published_sampling_code() -> None:
                 fit.append(int(i))
                 counter[y[i]] += 1
         expected.append(fit)
+        np.random.seed(42)  # the constructor of the evaluator this fit is handed to
     assert probe.mteb_draws(y, 8, 3, 42) == expected
 
 

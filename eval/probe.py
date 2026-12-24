@@ -147,8 +147,12 @@ class Fit:
 
 def _logistic(x: FloatArray, y: Sequence[str], c: float, max_iter: int = MAX_ITER) -> object:
     from sklearn.linear_model import LogisticRegression
+    from threadpoolctl import threadpool_limits
 
-    return LogisticRegression(C=c, max_iter=max_iter).fit(x, list(y))
+    # The matrices are small: four BLAS threads spend their time waiting for each other and
+    # take 5 to 10 times as long as one.
+    with threadpool_limits(1):
+        return LogisticRegression(C=c, max_iter=max_iter).fit(x, list(y))
 
 
 def _to_head(clf: object, labels: Sequence[str]) -> LinearHead:
@@ -205,12 +209,13 @@ def balanced_draw(y: Sequence[str], per_label: int, seed: int) -> list[int]:
 
 def mteb_draws(y: Sequence[str], per_label: int, fits: int, seed: int) -> list[list[int]]:
     """The training rows of each MTEB fit: `AbsTaskClassification._undersample_data` of mteb
-    1.12.75, which reshuffles one index array in place with NumPy's legacy generator."""
-    rng = np.random.RandomState(seed)
+    1.12.75, which reshuffles one index array in place with NumPy's legacy generator. Every fit
+    builds an `Evaluator`, whose constructor seeds that generator again, so each shuffle applies
+    the same permutation to the order the last one left."""
     order = np.arange(len(y))
     out: list[list[int]] = []
     for _ in range(fits):
-        rng.shuffle(order)
+        np.random.RandomState(seed).shuffle(order)
         taken: dict[str, int] = defaultdict(int)
         chosen = []
         for i in order.tolist():
