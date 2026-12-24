@@ -40,6 +40,8 @@ directory under `eval/results/`.
 | `generate-wikisql-gold` | eval-generate | gold | `python -m eval.generate wikisql --teacher gold` | `795cc7d` | 1h 43m 21s | $0.00 |
 | `noise-ag_news-qwen2.5-3b` | eval-noise | qwen2.5:3b | `python -m eval.noise ` | `e25575f` | 1h 17m 14s | $0.00 |
 | `noise-banking77-qwen2.5-3b` | eval-noise | qwen2.5:3b | `python -m eval.noise ` | `e25575f` | 1h 11m 30s | $0.00 |
+| `pooling-ag_news-gold` | eval-probe | gold | `python -m eval.probe --pooling` | `ddf85ea` | 1m 31s | $0.00 |
+| `pooling-banking77-gold` | eval-probe | gold | `python -m eval.probe --pooling` | `ddf85ea` | 2m 05s | $0.00 |
 | `probe-ag_news-gold` | eval-probe | gold | `python -m eval.probe` | `115ff48` | 1m 19s | $0.00 |
 | `probe-ag_news-qwen2.5-3b` | eval-probe | qwen2.5:3b | `python -m eval.probe` | `115ff48` | 1m 19s | $0.00 |
 | `probe-banking77-gold` | eval-probe | gold | `python -m eval.probe` | `115ff48` | 2m 07s | $0.00 |
@@ -48,7 +50,7 @@ directory under `eval/results/`.
 | `shift-banking77-gold` | eval-shift | gold | `python -m eval.shift --teacher gold` | `773e679` | 10m 59s | $0.00 |
 | `spike-onnx-export` | spike-onnx | n/a | `uv run python eval/spikes/onnx_export_spike.py --out eval/results/spike-onnx-export` | `94389b5` | 5m 10s | $0.00 |
 | `threads-ag_news-qwen2.5-3b` | eval-threads | qwen2.5:3b | `python -m eval.threads` | `5bacf0a` | 5m 49s | $0.00 |
-| **Total (31 runs)** | | | | | 14h 02m 02s | $0.00 |
+| **Total (33 runs)** | | | | | 14h 05m 38s | $0.00 |
 
 Dollars are the sum of the `usage` of each teacher call, priced in `anvil/teacher/pricing.py`; a run whose teacher is `gold` makes no calls and costs $0. Wall time is the invocation's `wall_seconds`; for the frontier runs that is the figure the frontier section below treats as the run's time, and the training + selection time it also lists is not added again. A run that resumed an earlier invocation counts only its own. Totals skip runs that did not record a field.
 <!-- END generated:ledger -->
@@ -426,8 +428,8 @@ Findings, against the plan's hypotheses:
   out. 40 same-seed steps end at bit-identical weights at 4 threads alone, again, and with a
   second training on the same cores (8 times slower); 2 threads, or the AVX2 kernels in
   place of the AVX-512 ones, end at different weights. Neither run recorded its thread count
-  or CPU model, so which of the two it was cannot be recovered; M9 already found students
-  that do not reproduce across CPUs. So the "minus the unfiltered reference" column is
+  or CPU model, so whether it was one of those two or something else cannot be recovered; M9 already found
+  students that do not reproduce across CPUs. So the "minus the unfiltered reference" column is
   confounded by that drift, the same-invocation lines above are the comparisons to read, and differences of
   a few hundredths on AG News sit inside training noise (`eval-noise`'s teacher seeds span
   0.655-0.688 there, against 0.501-0.509 on Banking77).
@@ -477,9 +479,14 @@ Findings:
   encoder scores 0.889 kappa with gold against the served ModernBERT's 0.851, +0.038 [+0.026,
   +0.049] paired, and +0.040 without the 182 near duplicates of the sample. The probe had never
   been scored on those rows. The head takes 22 seconds (embedding, cross-validation and fit);
-  ModernBERT took 55 minutes in its own run, on another machine. It is the freezing, not the choice of encoder: the same MiniLM
-  fine-tuned on the same labels scores 0.830-0.848 on held-out against the frozen 0.883, and all
-  three paired intervals exclude zero.
+  ModernBERT took 55 minutes in its own run, on another machine.
+- **Freezing alone does not explain it.** The same MiniLM fine-tuned on the same labels scores
+  0.830-0.848 on held-out against the frozen 0.883, and all three paired intervals exclude zero.
+  That control changes two things, though: it is fine-tuned, and it classifies from the [CLS]
+  pooler where the probe averages the tokens. A frozen head on the pooler's output scores 0.853,
+  0.031 [0.008, 0.055] below the mean and with no difference detected from any fine-tuned seed
+  (pooling table below). So most of the gap to the control is the pooling this encoder was
+  trained for. I have not fine-tuned a MiniLM with a mean-pooled head.
 - **On AG News it is a tie at best.** The probe is within 0.01 of ModernBERT's seed 0
   (no difference detected), which is what (b) registered. ModernBERT's seed 1 scored 0.896,
   0.045 above the probe; that run kept no predictions, so it cannot be paired, but against it
@@ -512,10 +519,11 @@ What the claim is, and is not:
 - It is "at 2,000 labels, with the defaults ModernBERT was trained with". ModernBERT's learning
   rate and epochs were never tuned, while the head's one parameter is cross-validated. ModernBERT
   also held back 10% of its labels to pick an epoch, and the head uses all 2,000.
-- That a frozen sentence encoder beats fine-tuning with few labels per class is a known result
-  (SetFit, arXiv 2209.11055; Casanueva et al., arXiv 2003.04807). What was missing was the row in
-  my parity tables. Casanueva et al. have fine-tuned BERT-large passing the frozen encoders only on the full
-  split, and mine lands the same way: 93.02 against their 93.66.
+- That a frozen sentence encoder beats fine-tuned BERT with few labels per class is a known
+  result (Casanueva et al., arXiv 2003.04807). What was missing was the row in my parity tables.
+  SetFit (arXiv 2209.11055) is not evidence for it: it fine-tunes the sentence encoder
+  contrastively before fitting the head. Casanueva et al. have fine-tuned BERT-large passing the
+  frozen encoders only on the full split, and mine lands the same way: 93.02 against their 93.66.
 - The held-out rows repeat a pilot, so they are replications. The test-split rows are the
   confirmation. ModernBERT's test answers come from the student `make eval-shift` served,
   a retraining of seed 0 on another machine, not the exact weights of the held-out row.
@@ -640,7 +648,16 @@ What the same-encoder control changes besides freezing: the pooling, on the held
 gold labels. Added after the results above, so exploratory, not a registered hypothesis.
 
 <!-- BEGIN generated:pooling -->
-No pooling run yet: `make eval-probe`.
+- Raw output: `eval/results/pooling-ag_news-gold/`, `eval/results/pooling-banking77-gold/` (`report.json`, `meta.json`); command `python -m eval.probe --pooling` at `ddf85ea`; 4 CPUs (AMD EPYC 9V74 80-Core Processor)
+
+| Dataset | Frozen encoder read as | C | Kappa with gold | Mean minus this | This minus fine-tuned MiniLM, by seed |
+|---|---|---|---|---|---|
+| ag_news | mean of the tokens (the probe) | 1 | 0.852 [0.815, 0.888] | - | -0.011 [-0.047, +0.022]; -0.017 [-0.056, +0.020]; -0.006 [-0.037, +0.025] |
+| ag_news | [CLS] token | 3 | 0.838 [0.796, 0.875] | +0.014 [-0.019, +0.047] | -0.025 [-0.062, +0.011]; -0.031 [-0.070, +0.006]; -0.020 [-0.059, +0.017] |
+| ag_news | [CLS] through the checkpoint's pooler (what the fine-tuned MiniLM classifies from) | 3 | 0.840 [0.798, 0.878] | +0.011 [-0.023, +0.048] | -0.022 [-0.062, +0.017]; -0.028 [-0.067, +0.011]; -0.017 [-0.056, +0.022] |
+| banking77 | mean of the tokens (the probe) | 10 | 0.883 [0.854, 0.910] | - | +0.037 [+0.010, +0.064]; +0.035 [+0.010, +0.061]; +0.053 [+0.027, +0.080] |
+| banking77 | [CLS] token | 300 | 0.861 [0.832, 0.889] | +0.023 [-0.000, +0.047] | +0.014 [-0.012, +0.041]; +0.012 [-0.014, +0.041]; +0.031 [+0.002, +0.062] |
+| banking77 | [CLS] through the checkpoint's pooler (what the fine-tuned MiniLM classifies from) | 100 | 0.853 [0.820, 0.883] | +0.031 [+0.008, +0.055] | +0.006 [-0.020, +0.031]; +0.004 [-0.025, +0.031]; +0.023 [-0.008, +0.049] |
 <!-- END generated:pooling -->
 
 ### Label-count frontier: AG News and Banking77 (M3)

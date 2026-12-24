@@ -867,8 +867,8 @@ them is committed, and each milestone re-measures what it relies on).
   against 0.687 with the teacher): label noise, not the student, is the ceiling there. The
   encoder alone exports at 90.4 MB fp32 and 22.9 MB int8 with plain dynamic quantization and no
   exclusions (int8 probe 0.877 against 0.891 fp32 on Banking77; 5.5 ms p50 native, batch 1).
-  That frozen beats fine-tuned at a few labels per class is SetFit's result (Tunstall et al.
-  2022, arXiv 2209.11055), so the finding is that my parity tables never had the row.
+  That frozen sentence encoders beat fine-tuned BERT at a few labels per class is Casanueva et
+  al.'s result (2020, arXiv 2003.04807), so the finding is that my parity tables never had the row.
   The encoder's model card lists 32 training sets; neither dataset is among them, which is
   "not listed", not "unseen" (Stack Exchange, Quora and Reddit are).
 - Pilot, an audited handful of gold labels on top of the 2,000 teacher labels (Banking77, frozen
@@ -957,7 +957,10 @@ them is committed, and each milestone re-measures what it relies on).
   is its own target (`make eval-threads`) because it needs an idle machine, and has a fifth row
   that restricts PyTorch to AVX2 kernels, since two cloud machines can differ in instruction set
   (contention changes nothing, the thread count and the instruction set do); the lookup has a
-  second row with the spec's descriptions. For M15: `head.npz` in each `probe-*` directory holds
+  second row with the spec's descriptions. The same-encoder control also differs in pooling ([CLS] pooler against the
+  token mean), found after the run: `python -m eval.probe --pooling` puts a frozen head on the
+  pooler at 0.853 on Banking77, no difference detected from the fine-tuned MiniLM, so "frozen
+  against fine-tuned" is not isolated by that row. For M15: `head.npz` in each `probe-*` directory holds
   the weights the page applies, and `export_encoder` writes the encoder it loads.
 - **M15, the student in a browser tab.** Question: does the student give the same answer on a
   visitor's machine as in Python, and how long does it take there? Hypothesis: every committed

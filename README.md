@@ -528,11 +528,13 @@ official test split. I registered the bar in PLAN.md before scoring it:
 | AG News held-out, `qwen2.5:3b` labels | 0.661 | 0.696 | -0.035 [-0.068, +0.004] |
 
 The head takes 22 seconds to fit, where ModernBERT took 55 minutes in its own run. The same
-MiniLM fine-tuned on the same labels scores 0.830-0.848 on Banking77, so it is the
-freezing that helps, not the encoder. ModernBERT ran with untuned defaults, and frozen
-encoders winning with few labels per class is a known result (SetFit; Casanueva et al. 2020);
-my parity tables were missing the row. On a noisy teacher's labels the choice of student
-makes no detectable difference: label quality is the ceiling.
+MiniLM fine-tuned on the same labels scores 0.830-0.848 on Banking77, but freezing is not the
+whole reason: that student classifies from the [CLS] pooler, and a frozen head on the pooler
+scores 0.853, with no detected lead over it. Most of that gap is the mean pooling the encoder was
+trained for. ModernBERT ran with untuned defaults, and frozen sentence encoders beating
+fine-tuned BERT with few labels per class is a known result (Casanueva et al. 2020); my parity
+tables were missing the row. On a noisy teacher's labels the choice of student makes no
+detectable difference: label quality is the ceiling.
 
 Two outside checks on Banking77's test split. My rerun of MTEB's protocol for this encoder
 matches its published accuracy on all ten fits, to the row (mean 0.8004). With 10, 30 and all
