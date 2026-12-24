@@ -540,6 +540,12 @@ def main(argv: list[str] | None = None) -> int:
                 previous = args.logits.parent / "report.json"
                 if not previous.exists():
                     raise ConfigError(f"{previous} not found next to {args.logits}")
+                if args.logits.parent.name.startswith("probe-"):
+                    raise ConfigError(
+                        f"{args.logits} is a frozen-encoder probe: its calibration is in"
+                        f" {previous}, and writing it to calibration-{name}-* would replace the"
+                        " fine-tuned student's; run `make eval-probe` instead"
+                    )
                 source = json.loads(previous.read_text(encoding="utf-8"))["source"]
                 if source.get("dataset") != name:
                     raise ConfigError(

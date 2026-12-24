@@ -1,5 +1,5 @@
 .PHONY: help sync check fmt lint typecheck test test-live record demo wheel-check docker spike-onnx \
-	eval-classify eval-extract eval-extract-cascade eval-generate eval-select eval-frontier eval-calibration eval-export eval-noise eval-flag eval-shift eval-coverage bench \
+	eval-classify eval-extract eval-extract-cascade eval-generate eval-select eval-frontier eval-calibration eval-export eval-noise eval-flag eval-shift eval-coverage eval-probe bench \
 	results clean
 
 UV ?= uv
@@ -91,6 +91,10 @@ eval-shift: ## M9 the served Banking77 bundle on its test split, CLINC150 out-of
 
 eval-coverage: ## M10/M11 coverage of the bootstrap and count bounds and of the threshold search (simulation, offline, under a minute), then RESULTS.md
 	$(RUN) python -m eval.coverage
+	$(RUN) python -m eval.render
+
+eval-probe: ## M14 a frozen MiniLM with a linear head beside the fine-tuned students, MTEB and Casanueva et al. (minutes of CPU), then RESULTS.md
+	$(RUN) --group eval python -m eval.probe
 	$(RUN) python -m eval.render
 
 bench: ## M5 latency, throughput and $ per 1k: PyTorch vs ONNX vs the HTTP server (after eval-export)
