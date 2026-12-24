@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import statistics
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -1847,6 +1848,7 @@ LEDGER_EVALS = (
     ("shift-", "eval-shift"),
     ("probe-", "eval-probe"),
     ("pooling-", "eval-probe"),
+    ("audit-", "eval-audit"),
     ("threads-", "eval-threads"),
     ("spike-onnx", "spike-onnx"),
 )
@@ -2380,6 +2382,211 @@ def render_threads(runs: list[tuple[str, Report, Report]]) -> str:
     return "\n".join(out)
 
 
+_AUDIT_CLAIMS = {
+    "a": "Banking77: the 2,000 teacher labels are worth 150 to 250 gold labels",
+    "b": "Banking77: correction with 200 audited labels gains at least +0.03 over the teacher's"
+    " labels alone and over the 200 alone",
+    "c": "Banking77: from 400 audited labels on, the teacher's labels add nothing (no interval"
+    " against gold alone lies above zero)",
+    "d": "AG News: the exchange rate is under 100 and correction never beats gold alone",
+}
+"""Hypotheses (a) to (d) of M16 in PLAN.md's evolution round 3."""
+
+_AUDIT_USES = {
+    "teacher": "Teacher's 2,000 alone",
+    "gold": "Audited gold alone",
+    "override": "Override",
+    "correct": "Loss correction",
+}
+
+
+def _budget(stats: Mapping[str, Any]) -> str:
+    """`212 [178, 251]` of a located crossing; `<50` or `>800` where it is outside the grid."""
+
+    def shown(x: object) -> str:
+        return x if isinstance(x, str) else f"{x:.0f}"
+
+    return f"{shown(stats['estimate'])} [{shown(stats['low'])}, {shown(stats['high'])}]"
+
+
+def _audit_measured(key: str, m: Mapping[str, Any]) -> str:
+    if key == "a":
+        return f"{_budget(m)} gold labels"
+    if key == "b":
+        return (
+            f"{_signed(m['minus_teacher_only'])} over the teacher's labels,"
+            f" {_signed(m['minus_gold_alone'])} over the 200 alone"
+        )
+    text = "; ".join(f"{k} {_signed(v)}" for k, v in m.items() if k != "exchange_rate")
+    return (f"{_budget(m['exchange_rate'])} gold labels; " if key == "d" else "") + text
+
+
+def _audit_details(name: str, r: Report, meta: Report) -> list[str]:
+    a = r["analysis"]
+    cells = {(c["use"], c["k"]): c for c in a["cells"]}
+    refs, ks = a["references"], r["design"]["ks"]
+    pool, design = r["pool"], r["design"]
+    out = [
+        f"#### {r['source']['dataset']}, teacher `{r['source']['teacher_model']}`:"
+        " an audited label set",
+        "",
+        f"- Raw output: `eval/results/{name}/` (`report.json`, `meta.json`, `answers.npz`);"
+        f" command `{meta.get('command', '?')}` at {_commit(meta)}; {meta.get('cpus')} CPUs"
+        f" ({meta.get('cpu_model')}); wall {_duration(float(meta.get('wall_seconds', 0)))}; $0",
+        f"- {a['test_rows']:,} test rows; {pool['teacher_wrong']} of the {pool['n']:,} pool"
+        f" labels are wrong; {len(design['draw_seeds'])} audits per budget",
+        f"- References on the same rows: the teacher's 2,000 labels {_eci(refs['teacher_only'])},"
+        f" 2,000 gold labels {_eci(refs['gold_2000'])}",
+        "",
+        "Kappa with gold, mean over the audits (95% interval over audits and test rows):",
+        "",
+        "| Audited labels | Gold alone (SD over audits) | Override | Loss correction"
+        " | Override minus gold alone | Correction minus gold alone"
+        " | Override minus teacher's labels | Correction minus teacher's labels |",
+        "|---" * 8 + "|",
+    ]
+    for k in sorted({k for use, k in cells if use == "gold"}):
+        gold = cells["gold", k]
+        row = [str(k), f"{_eci(gold['kappa'])} ({_f(gold['sd_over_draws'])})"]
+        if ("correct", k) in cells:
+            pair = [cells["override", k], cells["correct", k]]
+            row += [_eci(c["kappa"]) for c in pair]
+            row += [_signed(c["minus_gold_alone"]) for c in pair]
+            row += [_signed(c["minus_teacher_only"]) for c in pair]
+        else:
+            row += ["-"] * 6
+        out.append("| " + " | ".join(row) + " |")
+    out += [
+        "",
+        "Sensitivity of the correction, and every use at one fixed `C`. The distance is the total"
+        " variation between the estimated and the true confusion rows, weighted by class size (0"
+        " is exact):",
+        "",
+        "| Audited labels | Second prior minus correction | True matrix minus correction"
+        " | Distance: diagonal prior / second prior | Median `C`: gold / override / correction"
+        f" | Gold alone, `C` = {design['fixed_c']:g} | Override minus gold alone, same `C`"
+        " | Correction minus gold alone, same `C` |",
+        "|---" * 8 + "|",
+    ]
+    for k in ks:
+        chosen = [
+            f"{statistics.median(r['chosen_c'][u][str(k)]):g}"
+            for u in ("gold", "override", "correct")
+        ]
+        distance = [_f(r["matrix_distance"][p][str(k)], 2) for p in ("identity", "head")]
+        out.append(
+            f"| {k} | {_signed(cells['correct_head_prior', k]['minus_correct'])}"
+            f" | {_signed(cells['correct_true_matrix', k]['minus_correct'])}"
+            f" | {' / '.join(distance)} | {' / '.join(chosen)}"
+            f" | {_eci(cells['gold_fixed_c', k]['kappa'])}"
+            f" | {_signed(cells['override_fixed_c', k]['minus_gold_alone'])}"
+            f" | {_signed(cells['correct_fixed_c', k]['minus_gold_alone'])} |"
+        )
+    return [*out, ""]
+
+
+def _audit_fine_tuned(name: str, r: Report, meta: Report) -> list[str]:
+    out = [
+        f"#### {r['source']['dataset']}: one audit of {r['k']} labels with a fine-tuned"
+        f" `{_student_name(r['source']['student_model'])}`",
+        "",
+        f"- Raw output: `eval/results/{name}/`; command `{meta.get('command', '?')}` at"
+        f" {_commit(meta)}; wall {_duration(float(meta.get('wall_seconds', 0)))}; $0",
+        f"- One audit (seed {r['draw_seed']}) and one student seed: the intervals are over the"
+        f" {len(r['gold']):,} test rows only",
+        "",
+        "| Trained on | Rows | Kappa with gold | Minus the teacher's labels | Minus gold alone |",
+        "|---|---|---|---|---|",
+    ]
+    for run in r["runs"]:
+        out.append(
+            f"| {_AUDIT_USES[run['use']]} | {run['train_rows']:,} | {_ci(run['vs_gold'])}"
+            f" | {_signed(run['minus_teacher_only']) if 'minus_teacher_only' in run else '-'}"
+            f" | {_signed(run['minus_gold_alone']) if 'minus_gold_alone' in run else '-'} |"
+        )
+    return [*out, ""]
+
+
+def _audit_control(runs: list[tuple[str, Report, Report]]) -> list[str]:
+    if not runs:
+        return []
+    meta = runs[0][2]
+    wall = sum(float(m.get("wall_seconds", 0)) for _, _, m in runs)
+    out = [
+        "#### The control: the teacher's confusions dealt to random inputs",
+        "",
+        f"- Raw output: {', '.join(f'`eval/results/{name}/`' for name, _, _ in runs)}; command"
+        f" `{meta.get('command', '?')}` at {_commit(meta)}; wall {_duration(wall)}; $0",
+        "- Same audits, test rows and confusion matrix as above. Prediction (400 and 800,"
+        " estimated matrix): the control's correction is not below gold alone and is above the"
+        " real labels': "
+        + ", ".join(
+            f"{r['source']['dataset']} {'**held**' if r['prediction_held'] else '**failed**'}"
+            for _, r, _ in runs
+        ),
+        "",
+        "| Dataset | Audited labels | Matrix | Real labels: correction minus gold alone"
+        " | Control: correction minus gold alone | Control minus real labels |",
+        "|---|---|---|---|---|---|",
+    ]
+    for _, r, _ in runs:
+        for row in r["rows"]:
+            out.append(
+                f"| {r['source']['dataset']} | {row['k']}"
+                f" | {'estimated' if row['use'] == 'correct' else 'true'}"
+                f" | {_signed(row['real_minus_gold_alone'])}"
+                f" | {_signed(row['control_minus_gold_alone'])}"
+                f" | {_signed(row['control_minus_real'])} |"
+            )
+    return [*out, ""]
+
+
+def render_audit(runs: list[tuple[str, Report, Report]]) -> str:
+    """What the teacher's labels are worth in gold labels (`eval.audit`)."""
+    studies = [run for run in runs if "analysis" in run[1]]
+    if not studies:
+        return "No audit run yet: `make eval-audit`.\n"
+    out = [
+        "| | Claim | Measured | Verdict |",
+        "|---|---|---|---|",
+    ]
+    marks = [h for _, r, _ in studies for h in r["hypotheses"]]
+    for h in sorted(marks, key=lambda h: str(h["id"])):
+        out.append(
+            f"| ({h['id']}) | {_AUDIT_CLAIMS[h['id']]} | {_audit_measured(h['id'], h['measured'])}"
+            f" | {'**held**' if h['held'] else '**failed**'} |"
+        )
+    out += [
+        "",
+        "The exchange rate is the number of gold labels whose curve reaches the teacher's 2,000."
+        " The last two columns are the audit size from which gold alone does at least as well as"
+        " each use of the teacher's labels:",
+        "",
+        "| Dataset | Rows | 2,000 teacher labels = gold labels | Same, `C` fixed"
+        " | Override stops helping at | Correction stops helping at |",
+        "|---|---|---|---|---|---|",
+    ]
+    for _, r, _ in studies:
+        views = [("all", r["analysis"])]
+        if "without_near_duplicates" in r:
+            views.append(("without near duplicates", r["without_near_duplicates"]))
+        for label, a in views:
+            rate, stops = a["exchange_rate"], a["teacher_stops_helping"]
+            out.append(
+                f"| {r['source']['dataset']} | {label} ({a['test_rows']:,})"
+                f" | {_budget(rate['gold'])} | {_budget(rate['gold_fixed_c'])}"
+                f" | {_budget(stops['override'])} | {_budget(stops['correct'])} |"
+            )
+    out.append("")
+    for name, r, meta in studies:
+        out += _audit_details(name, r, meta)
+    out += _audit_control([run for run in runs if "prediction_held" in run[1]])
+    for name, r, meta in runs:
+        if "runs" in r:
+            out += _audit_fine_tuned(name, r, meta)
+    return "\n".join(out)
+
+
 _WEB_HEADS = {"distilled": "`qwen2.5:3b`", "gold": "`gold`"}
 
 
@@ -2627,6 +2834,7 @@ def blocks_for(results_dir: Path) -> dict[str, str]:
         "shift": render_shift(load_runs(results_dir, prefix="shift-")),
         "probe": render_probe(load_runs(results_dir, prefix="probe-")),
         "pooling": render_pooling(load_runs(results_dir, prefix="pooling-")),
+        "audit": render_audit(load_runs(results_dir, prefix="audit-")),
         "web": render_web(load_run(results_dir, "web-export"), load_run(results_dir, "bench-web")),
         "threads": render_threads(load_runs(results_dir, prefix="threads-")),
     }

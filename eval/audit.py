@@ -35,8 +35,10 @@ run (PLAN.md, "Rules fixed before the M16 run"):
 
 Raw output: `eval/results/audit-<dataset>-qwen2.5-3b/` (`report.json`, `meta.json` and
 `answers.npz` with every student's answer on every test row; `--answers <file>` re-runs the
-analysis from it without a model). `--fine-tuned` repeats one draw at k = 200 on Banking77 with
-the fine-tuned MiniLM of `make eval-noise`.
+analysis from it without a model). `--control` was added after that run, to explain it: the same
+audits and correction, with the teacher's confusions dealt to random inputs of each class (its
+prediction is in PLAN.md, committed before it ran). `--fine-tuned` repeats one
+draw at k = 200 on Banking77 with the fine-tuned MiniLM of `make eval-noise`.
 """
 
 from __future__ import annotations
@@ -52,7 +54,7 @@ import sys
 import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -66,7 +68,7 @@ from anvil.students.frozen import FrozenEncoder, LinearHead
 from eval import probe
 from eval.classify import RESULTS_DIR, file_safe, git_provenance
 from eval.data import load_rows
-from eval.noise import Pool, load_pool
+from eval.noise import Pool, corrupt_pairs, load_pool
 from eval.shift import select_rows
 
 FloatArray = npt.NDArray[np.float32]
@@ -110,6 +112,9 @@ B_K = 200
 B_GAIN = 0.03
 C_KS = (400, 800)
 D_BELOW = 100.0
+
+CONTROL_KS = (200, 400, 800)
+CONTROL = {"correct": "control_correct", "correct_true_matrix": "control_true_matrix"}
 
 FINE_TUNED_K = 200
 FINE_TUNED = ("teacher", "gold", "override", "correct")
@@ -343,12 +348,33 @@ def run_cell(data: Inputs, k: int, seed: int) -> dict[str, npt.NDArray[np.generi
     return out
 
 
-def _work(job: tuple[str, int, int]) -> None:
-    folder, k, seed = Path(job[0]), job[1], job[2]
+def run_control_cell(data: Inputs, k: int, seed: int) -> dict[str, npt.NDArray[np.generic]]:
+    """The correction on the same audit, with the teacher's mistakes dealt to random inputs of
+    the same gold class (`eval.noise.corrupt_pairs`): the same confusion matrix, but noise that
+    really depends on the class alone, which is what the correction assumes."""
+    names = [str(c) for c in range(data.n_labels)]
+    moved = corrupt_pairs(
+        [names[g] for g in data.gold.tolist()], [names[t] for t in data.teacher.tolist()], seed
+    )
+    dealt = replace(data, teacher=np.array([int(t) for t in moved], dtype=np.int64))
+    audited = np.random.default_rng(seed).permutation(len(data.x))[:k]
+    c = choose_c(dealt, audited, "correct", C_GRID)
+    grid = [g for g in C_GRID if g <= c]
+    out: dict[str, npt.NDArray[np.generic]] = {}
+    for use, name in CONTROL.items():
+        rows, like = training_set(dealt, audited, use)
+        head = fit_path(data.x[rows], like, grid)[-1]
+        out[name] = answer(data.x_test, head).astype(np.uint8)
+    return out
+
+
+def _work(job: tuple[str, str, int, int]) -> None:
+    folder, kind, k, seed = Path(job[0]), job[1], job[2], job[3]
     path = folder / f"cell-{k}-{seed}.npz"
     if path.exists():
         return
-    cell = run_cell(Inputs.load(folder / "inputs.npz"), k, seed)
+    run = run_cell if kind == "audit" else run_control_cell
+    cell = run(Inputs.load(folder / "inputs.npz"), k, seed)
     partial = path.with_suffix(".partial.npz")
     np.savez(partial, **cell)  # type: ignore[arg-type]
     partial.replace(path)
@@ -358,19 +384,22 @@ def _workers(jobs: int) -> int:
     return max(1, min(jobs, os.cpu_count() or 1))
 
 
-def run_cells(data: Inputs, cache: Path, workers: int) -> dict[tuple[int, int], Path]:
+def run_cells(
+    data: Inputs, cache: Path, workers: int, kind: str = "audit", ks: Sequence[int] = ()
+) -> dict[tuple[int, int], Path]:
     """Every (budget, draw), in parallel processes, cached so an interrupted run resumes. The
     cache is keyed by the inputs, the settings and the code that computes a cell."""
     h = hashlib.sha256(repr((C_GRID, FIXED_C, FOLDS, MAX_ITER, GTOL, KS)).encode())
     code = (confusion_matrix, head_prior, likelihood, objective, fit_path, answer)
-    for part in (*code, training_set, choose_c, run_cell):
+    cell = (run_cell,) if kind == "audit" else (run_control_cell, corrupt_pairs)
+    for part in (*code, training_set, choose_c, *cell):
         h.update(inspect.getsource(part).encode())
     for value in vars(data).values():
         h.update(np.ascontiguousarray(value).tobytes())
     folder = cache / h.hexdigest()[:16]
     folder.mkdir(parents=True, exist_ok=True)
     data.save(folder / "inputs.npz")
-    jobs = [(str(folder), k, seed) for k in (*CURVE_KS, *KS) for seed in DRAW_SEEDS]
+    jobs = [(str(folder), kind, k, seed) for k in ks or (*CURVE_KS, *KS) for seed in DRAW_SEEDS]
     if workers == 1:
         for job in jobs:
             _work(job)
@@ -381,7 +410,7 @@ def run_cells(data: Inputs, cache: Path, workers: int) -> dict[tuple[int, int], 
             for done, _ in enumerate(pool.map(_work, jobs), start=1):
                 if done % DRAWS == 0:
                     logger.info("audited", extra={"cells": done, "of": len(jobs)})
-    return {(k, seed): folder / f"cell-{k}-{seed}.npz" for _, k, seed in jobs}
+    return {(k, seed): folder / f"cell-{k}-{seed}.npz" for _, _, k, seed in jobs}
 
 
 # -------------------------------------------------------------------------------- analysis
@@ -424,9 +453,24 @@ def _located(ks: Sequence[int], estimate: float, replicates: FloatArray64) -> Re
     return {"estimate": shown(estimate), "low": shown(float(low)), "high": shown(float(high))}
 
 
-def analyse(saved: Mapping[str, npt.NDArray[np.generic]], fresh_only: bool = False) -> Report:
-    """Every cell, difference and crossing from the committed answers. `answers` has shape
-    (variant, budget, draw, test row); one set of resampled rows and draws serves them all."""
+@dataclass(frozen=True)
+class Scores:
+    """Kappa with gold of every reference and every (use, budget) with its resampled values.
+    One set of resampled test rows and one of draws serve them all, so differences pair."""
+
+    test_rows: int
+    ks: list[int]
+    references: dict[str, tuple[float, FloatArray64]]
+    draws: dict[tuple[str, int], list[float]]
+    mean: dict[tuple[str, int], float]
+    resampled: dict[tuple[str, int], FloatArray64]
+
+    def minus(self, a: tuple[str, int], b: tuple[str, int]) -> dict[str, float]:
+        return _interval(self.mean[a] - self.mean[b], self.resampled[a] - self.resampled[b])
+
+
+def score(saved: Mapping[str, npt.NDArray[np.generic]], fresh_only: bool = False) -> Scores:
+    """`saved["answers"]` has shape (use, budget, draw, test row)."""
     keep = np.ones(len(saved["gold"]), dtype=bool)
     if fresh_only:
         keep = ~saved["near_duplicate"].astype(bool)
@@ -440,16 +484,11 @@ def analyse(saved: Mapping[str, npt.NDArray[np.generic]], fresh_only: bool = Fal
     draws = np.random.default_rng(SEED + 1).integers(0, n_draws, (N_RESAMPLES, n_draws))
 
     def scored(codes: npt.NDArray[np.generic]) -> tuple[float, FloatArray64]:
-        # Row 0 is the full sample. In two halves, so a big test split stays under 100 MB.
-        a = codes.astype(np.int64)
-        parts = [kappa_replicates(gold, a, n_labels, r) for r in np.array_split(rows, 4)]
-        values = np.concatenate(parts)
-        return float(values[0]), values[1:]
+        values = kappa_replicates(gold, codes.astype(np.int64), n_labels, rows)
+        return float(values[0]), values[1:]  # row 0 is the full sample
 
-    references = {name: scored(saved[name][keep]) for name in ("teacher_only", "gold_2000")}
-    teacher, teacher_r = references["teacher_only"]
     each: dict[tuple[str, int], list[float]] = {}
-    mean_r: dict[tuple[str, int], FloatArray64] = {}
+    resampled: dict[tuple[str, int], FloatArray64] = {}
     for i, variant in enumerate(variants):
         for j, k in enumerate(ks):
             if (answers[i, j] == NOT_RUN).all():
@@ -457,8 +496,22 @@ def analyse(saved: Mapping[str, npt.NDArray[np.generic]], fresh_only: bool = Fal
             got = [scored(answers[i, j, d]) for d in range(n_draws)]
             each[variant, k] = [e for e, _ in got]
             by_draw = np.stack([r for _, r in got])
-            mean_r[variant, k] = by_draw[draws.T, np.arange(N_RESAMPLES)].mean(axis=0)
-    mean = {key: float(np.mean(v)) for key, v in each.items()}
+            resampled[variant, k] = by_draw[draws.T, np.arange(N_RESAMPLES)].mean(axis=0)
+    return Scores(
+        len(gold),
+        ks,
+        {name: scored(saved[name][keep]) for name in ("teacher_only", "gold_2000")},
+        each,
+        {key: float(np.mean(v)) for key, v in each.items()},
+        resampled,
+    )
+
+
+def analyse(saved: Mapping[str, npt.NDArray[np.generic]], fresh_only: bool = False) -> Report:
+    """Every cell, difference and crossing from the committed answers."""
+    s = score(saved, fresh_only)
+    ks, each, mean, mean_r = s.ks, s.draws, s.mean, s.resampled
+    teacher, teacher_r = s.references["teacher_only"]
 
     cells: list[Report] = []
     for variant, k in each:
@@ -473,13 +526,9 @@ def analyse(saved: Mapping[str, npt.NDArray[np.generic]], fresh_only: bool = Fal
             "minus_teacher_only": _interval(mean[key] - teacher, mean_r[key] - teacher_r),
         }
         if variant != alone:
-            other = (alone, k)
-            cell["minus_gold_alone"] = _interval(
-                mean[key] - mean[other], mean_r[key] - mean_r[other]
-            )
+            cell["minus_gold_alone"] = s.minus(key, (alone, k))
         if variant.startswith("correct_") and variant != "correct_fixed_c":
-            base = ("correct", k)
-            cell["minus_correct"] = _interval(mean[key] - mean[base], mean_r[key] - mean_r[base])
+            cell["minus_correct"] = s.minus(key, ("correct", k))
         cells.append(cell)
 
     exchange: Report = {}
@@ -495,8 +544,8 @@ def analyse(saved: Mapping[str, npt.NDArray[np.generic]], fresh_only: bool = Fal
         gap_r = np.array([mean_r[alone, k] - mean_r[variant, k] for k in shared])
         stops[variant] = _located(shared, float(crossing(shared, gap)[0]), crossing(shared, gap_r))
     return {
-        "test_rows": len(gold),
-        "references": {name: _interval(*value) for name, value in references.items()},
+        "test_rows": s.test_rows,
+        "references": {name: _interval(*value) for name, value in s.references.items()},
         "cells": cells,
         "exchange_rate": exchange,
         "teacher_stops_helping": stops,
@@ -600,9 +649,16 @@ def out_of_fold(
     return out, answer(x, fit_path(x, like, grid)[-1])
 
 
-def run_dataset(
-    name: str, encoder: FrozenEncoder, settings: Settings, workers: int
-) -> tuple[Report, dict[str, npt.NDArray[np.generic]]]:
+@dataclass(frozen=True)
+class Prepared:
+    pool: Pool
+    test: Test
+    data: Inputs
+    teacher_head: LinearHead
+    solver_agreement: float
+
+
+def prepare(name: str, encoder: FrozenEncoder, settings: Settings) -> Prepared:
     pool = load_pool(name, settings)
     names = pool.spec.label_names
     if len(names) >= NOT_RUN:
@@ -613,12 +669,20 @@ def run_dataset(
     test = test_rows(name, pool)
     x_test, _ = embed(test.texts, length)
     gold, teacher = _codes(pool.pool_gold, names), _codes(pool.pool_teacher, names)
-
     teacher_head, c = committed_head(name, pool.teacher_model)
-    gold_head, _ = committed_head(name, "gold")
     probabilities, refit = out_of_fold(x, teacher, len(names), c)
     same = float(np.mean(refit == _codes(teacher_head.predict(x), names)))
     data = Inputs(x, gold, teacher, x_test, probabilities, len(names))
+    return Prepared(pool, test, data, teacher_head, same)
+
+
+def run_dataset(
+    name: str, encoder: FrozenEncoder, settings: Settings, workers: int
+) -> tuple[Report, dict[str, npt.NDArray[np.generic]]]:
+    ready = prepare(name, encoder, settings)
+    pool, test, data = ready.pool, ready.test, ready.data
+    names = pool.spec.label_names
+    gold_head, _ = committed_head(name, "gold")
     cells = run_cells(data, settings.home / "eval" / "audit", workers)
 
     ks = (*CURVE_KS, *KS)
@@ -644,8 +708,8 @@ def run_dataset(
         "gold": _codes(test.gold, names).astype(np.uint8),
         "ids": np.array(test.ids),
         "near_duplicate": test.near_duplicate,
-        "teacher_only": _codes(teacher_head.predict(x_test), names).astype(np.uint8),
-        "gold_2000": _codes(gold_head.predict(x_test), names).astype(np.uint8),
+        "teacher_only": _codes(ready.teacher_head.predict(data.x_test), names).astype(np.uint8),
+        "gold_2000": _codes(gold_head.predict(data.x_test), names).astype(np.uint8),
         "labels": np.array(names),
     }
     context: Report = {
@@ -655,12 +719,12 @@ def run_dataset(
             "teacher_model": pool.teacher_model,
             "student_model": f"{probe.ENCODER} (frozen, linear head)",
             "encoder_revision": probe.REVISION,
-            "max_length": length,
+            "max_length": pool.spec.student.max_length,
         },
         "pool": {
-            "n": len(x),
-            "teacher_wrong": int((gold != teacher).sum()),
-            "solver_agreement_with_committed_head": same,
+            "n": len(data.x),
+            "teacher_wrong": int((data.gold != data.teacher).sum()),
+            "solver_agreement_with_committed_head": ready.solver_agreement,
         },
         "design": {
             "ks": list(KS),
@@ -698,6 +762,73 @@ def build_report(
     }
     report["hypotheses"] = verdicts(str(name), everything)
     return report
+
+
+# ---------------------------------------------------------- the control: class-level noise
+
+
+def run_control(
+    name: str, encoder: FrozenEncoder, settings: Settings, workers: int
+) -> tuple[Report, dict[str, npt.NDArray[np.generic]]]:
+    """`run_control_cell` on the main run's audits, stacked with its committed answers."""
+    ready = prepare(name, encoder, settings)
+    folder = RESULTS_DIR / f"audit-{name}-{file_safe(ready.pool.teacher_model)}"
+    if not (folder / "answers.npz").exists():
+        raise ConfigError(f"{folder}/answers.npz is missing; run `python -m eval.audit` first")
+    with np.load(folder / "answers.npz") as f:
+        main = dict(f)
+    if main["ids"].tolist() != ready.test.ids or main["draw_seeds"].tolist() != list(DRAW_SEEDS):
+        raise ConfigError(f"{folder} was scored on other test rows or audits")
+    cache = settings.home / "eval" / "audit"
+    cells = run_cells(ready.data, cache, workers, "control", CONTROL_KS)
+    shape = (len(CONTROL), len(CONTROL_KS), DRAWS, len(ready.test.ids))
+    answers = np.zeros(shape, dtype=np.uint8)
+    for (k, seed), path in cells.items():
+        with np.load(path) as cell:
+            for i, use in enumerate(CONTROL.values()):
+                answers[i, CONTROL_KS.index(k), DRAW_SEEDS.index(seed)] = cell[use]
+    report: Report = {
+        "source": {"dataset": name, "teacher_model": ready.pool.teacher_model, "run": folder.name}
+    }
+    return report, {**main, "control": answers}
+
+
+def control_report(saved: Mapping[str, npt.NDArray[np.generic]]) -> Report:
+    """The correction on the teacher's own labels and on the same confusions dealt to random
+    inputs, each against gold alone and against each other, on the same audits."""
+    main_ks = saved["ks"].tolist()
+    variants = saved["variants"].tolist()
+    mine = ("gold", "correct", "correct_true_matrix")
+    at = [main_ks.index(k) for k in CONTROL_KS]
+    real = saved["answers"][[variants.index(v) for v in mine]][:, at]
+    s = score(
+        {
+            **saved,
+            "answers": np.concatenate([real, saved["control"]]),
+            "variants": np.array([*mine, *CONTROL.values()]),
+            "ks": np.array(CONTROL_KS),
+        }
+    )
+    rows: list[Report] = []
+    for k in CONTROL_KS:
+        for use, name in CONTROL.items():
+            rows.append(
+                {
+                    "k": k,
+                    "use": use,
+                    "gold_alone": _interval(s.mean["gold", k], s.resampled["gold", k]),
+                    "real_minus_gold_alone": s.minus((use, k), ("gold", k)),
+                    "control": _interval(s.mean[name, k], s.resampled[name, k]),
+                    "control_minus_gold_alone": s.minus((name, k), ("gold", k)),
+                    "control_minus_real": s.minus((name, k), (use, k)),
+                }
+            )
+    late = [r for r in rows if r["k"] in C_KS and r["use"] == "correct"]
+    held = all(
+        r["control_minus_gold_alone"]["high"] >= 0 and r["control_minus_real"]["low"] > 0  # type: ignore[index]
+        for r in late
+    )
+    return {"test_rows": s.test_rows, "rows": rows, "prediction_held": held}
 
 
 # ----------------------------------------------------------------- the fine-tuned student
@@ -831,6 +962,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--fine-tuned", action="store_true", help="one draw with the fine-tuned MiniLM instead"
     )
+    parser.add_argument(
+        "--control",
+        action="store_true",
+        help="the correction on the teacher's confusions dealt to random inputs instead",
+    )
     parser.add_argument("--workers", type=int, default=_workers(4))
     args = parser.parse_args(argv)
     unknown = sorted(set(args.datasets) - set(DATASETS))
@@ -864,7 +1000,18 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{name}: {out}")  # noqa: T201 - the final summary
             return 0
         encoder = FrozenEncoder.load(probe.ENCODER, 256, probe.REVISION)
-        for name in args.datasets:
+        for name in args.datasets if args.control else ():
+            started = time.perf_counter()
+            context, saved = run_control(name, encoder, settings, args.workers)
+            report = {**context, **control_report(saved)}
+            model = str(context["source"]["teacher_model"])  # type: ignore[index]
+            out = RESULTS_DIR / f"audit-control-{name}-{file_safe(model)}"
+            wall = time.perf_counter() - started
+            _write(out, report, probe._meta(command, provenance, model, wall))
+            np.savez_compressed(out / "answers.npz", control=saved["control"])
+            held = "held" if report["prediction_held"] else "failed"
+            print(f"{name}: the control's prediction {held}; {out}")  # noqa: T201 - summary
+        for name in () if args.control else args.datasets:
             started = time.perf_counter()
             context, saved = run_dataset(name, encoder, settings, args.workers)
             report = build_report(context, saved)

@@ -17,6 +17,8 @@ directory under `eval/results/`.
 <!-- BEGIN generated:ledger -->
 | Run | Eval | Teacher | Command | Commit | Wall time | Teacher $ |
 |---|---|---|---|---|---|---|
+| `audit-ag_news-qwen2.5-3b` | eval-audit | qwen2.5:3b | `python -m eval.audit` | `6aeb17e` | 2m 07s | $0.00 |
+| `audit-banking77-qwen2.5-3b` | eval-audit | qwen2.5:3b | `python -m eval.audit` | `6aeb17e` | 8m 06s | $0.00 |
 | `bench-banking77-gold` | bench | gold | `python -m eval.bench --teacher gold` | `d0cfa4c` | 19m 27s | $0.00 |
 | `bench-web` | bench-web | qwen2.5:3b | `make bench-web` | `ad203af` | 0m 17s | $0.00 |
 | `calibration-ag_news-gold` | eval-calibration | gold | `python -m eval.calibration ag_news --logits eval/results/calibration-ag_news-gold/logits.npz` | `52dd15a` | 1m 33s | $0.00 |
@@ -52,7 +54,7 @@ directory under `eval/results/`.
 | `spike-onnx-export` | spike-onnx | n/a | `uv run python eval/spikes/onnx_export_spike.py --out eval/results/spike-onnx-export` | `94389b5` | 5m 10s | $0.00 |
 | `threads-ag_news-qwen2.5-3b` | eval-threads | qwen2.5:3b | `python -m eval.threads` | `5bacf0a` | 5m 49s | $0.00 |
 | `web-export` | site-assets | qwen2.5:3b | `python -m eval.web` | `010bd19` | 1m 04s | $0.00 |
-| **Total (35 runs)** | | | | | 14h 07m 00s | $0.00 |
+| **Total (37 runs)** | | | | | 14h 17m 13s | $0.00 |
 
 Dollars are the sum of the `usage` of each teacher call, priced in `anvil/teacher/pricing.py`; a run whose teacher is `gold` makes no calls and costs $0. Wall time is the invocation's `wall_seconds`; for the frontier runs that is the figure the frontier section below treats as the run's time, and the training + selection time it also lists is not added again. A run that resumed an earlier invocation counts only its own. Totals skip runs that did not record a field.
 <!-- END generated:ledger -->
@@ -661,6 +663,81 @@ gold labels. Added after the results above, so exploratory, not a registered hyp
 | banking77 | [CLS] token | 300 | 0.861 [0.832, 0.889] | +0.023 [-0.000, +0.047] | +0.014 [-0.012, +0.041]; +0.012 [-0.014, +0.041]; +0.031 [+0.002, +0.062] |
 | banking77 | [CLS] through the checkpoint's pooler (what the fine-tuned MiniLM classifies from) | 100 | 0.853 [0.820, 0.883] | +0.031 [+0.008, +0.055] | +0.006 [-0.020, +0.031]; +0.004 [-0.025, +0.031]; +0.023 [-0.008, +0.049] |
 <!-- END generated:pooling -->
+
+### What is a teacher label worth in gold labels? (M16)
+
+<!-- BEGIN generated:audit -->
+| | Claim | Measured | Verdict |
+|---|---|---|---|
+| (a) | Banking77: the 2,000 teacher labels are worth 150 to 250 gold labels | 215 [195, 237] gold labels | **held** |
+| (b) | Banking77: correction with 200 audited labels gains at least +0.03 over the teacher's labels alone and over the 200 alone | +0.045 [+0.031, +0.058] over the teacher's labels, +0.059 [+0.039, +0.081] over the 200 alone | **held** |
+| (c) | Banking77: from 400 audited labels on, the teacher's labels add nothing (no interval against gold alone lies above zero) | override@400 -0.067 [-0.083, -0.052]; override@800 -0.097 [-0.110, -0.085]; correct@400 -0.016 [-0.029, -0.003]; correct@800 -0.035 [-0.045, -0.024] | **held** |
+| (d) | AG News: the exchange rate is under 100 and correction never beats gold alone | 70 [59, 81] gold labels; correct@50 +0.102 [+0.064, +0.141]; correct@100 +0.002 [-0.029, +0.034]; correct@200 -0.020 [-0.041, +0.002]; correct@400 -0.021 [-0.036, -0.008]; correct@800 -0.013 [-0.021, -0.004] | **failed** |
+
+The exchange rate is the number of gold labels whose curve reaches the teacher's 2,000. The last two columns are the audit size from which gold alone does at least as well as each use of the teacher's labels:
+
+| Dataset | Rows | 2,000 teacher labels = gold labels | Same, `C` fixed | Override stops helping at | Correction stops helping at |
+|---|---|---|---|---|---|
+| ag_news | all (3,000) | 70 [59, 81] | 71 [60, 81] | 67 [55, 79] | 106 [81, 221] |
+| banking77 | all (3,079) | 215 [195, 237] | 254 [234, 276] | 258 [229, 286] | 345 [306, 389] |
+| banking77 | without near duplicates (2,897) | 217 [195, 242] | 256 [234, 280] | 260 [229, 291] | 350 [310, 396] |
+
+#### ag_news, teacher `qwen2.5:3b`: an audited label set
+
+- Raw output: `eval/results/audit-ag_news-qwen2.5-3b/` (`report.json`, `meta.json`, `answers.npz`); command `python -m eval.audit` at `6aeb17e`; 4 CPUs (AMD EPYC 7763 64-Core Processor); wall 2m 07s; $0
+- 3,000 test rows; 476 of the 2,000 pool labels are wrong; 10 audits per budget
+- References on the same rows: the teacher's 2,000 labels 0.680 [0.659, 0.699], 2,000 gold labels 0.832 [0.815, 0.847]
+
+Kappa with gold, mean over the audits (95% interval over audits and test rows):
+
+| Audited labels | Gold alone (SD over audits) | Override | Loss correction | Override minus gold alone | Correction minus gold alone | Override minus teacher's labels | Correction minus teacher's labels |
+|---|---|---|---|---|---|---|---|
+| 10 | 0.202 [0.116, 0.282] (0.144) | - | - | - | - | - | - |
+| 25 | 0.490 [0.429, 0.545] (0.095) | - | - | - | - | - | - |
+| 50 | 0.627 [0.597, 0.655] (0.045) | 0.671 [0.650, 0.691] | 0.729 [0.702, 0.757] | +0.044 [+0.012, +0.075] | +0.102 [+0.064, +0.141] | -0.008 [-0.017, -0.001] | +0.049 [+0.027, +0.072] |
+| 100 | 0.736 [0.713, 0.756] (0.028) | 0.675 [0.654, 0.693] | 0.738 [0.713, 0.762] | -0.061 [-0.085, -0.034] | +0.002 [-0.029, +0.034] | -0.005 [-0.014, +0.004] | +0.058 [+0.039, +0.077] |
+| 200 | 0.779 [0.759, 0.796] (0.019) | 0.684 [0.664, 0.701] | 0.758 [0.737, 0.779] | -0.095 [-0.116, -0.072] | -0.020 [-0.041, +0.002] | +0.004 [-0.004, +0.012] | +0.079 [+0.062, +0.095] |
+| 400 | 0.803 [0.787, 0.818] (0.008) | 0.697 [0.677, 0.716] | 0.782 [0.762, 0.800] | -0.106 [-0.124, -0.088] | -0.021 [-0.036, -0.008] | +0.017 [+0.004, +0.028] | +0.102 [+0.087, +0.119] |
+| 800 | 0.823 [0.807, 0.838] (0.002) | 0.746 [0.727, 0.763] | 0.810 [0.792, 0.827] | -0.077 [-0.091, -0.064] | -0.013 [-0.021, -0.004] | +0.066 [+0.054, +0.078] | +0.131 [+0.114, +0.147] |
+
+Sensitivity of the correction, and every use at one fixed `C`. The distance is the total variation between the estimated and the true confusion rows, weighted by class size (0 is exact):
+
+| Audited labels | Second prior minus correction | True matrix minus correction | Distance: diagonal prior / second prior | Median `C`: gold / override / correction | Gold alone, `C` = 10 | Override minus gold alone, same `C` | Correction minus gold alone, same `C` |
+|---|---|---|---|---|---|---|---|
+| 50 | +0.011 [+0.002, +0.020] | -0.014 [-0.039, +0.008] | 0.09 / 0.10 | 100 / 1 / 0.65 | 0.622 [0.588, 0.652] | +0.053 [+0.019, +0.088] | +0.082 [+0.047, +0.117] |
+| 100 | +0.008 [+0.004, +0.011] | -0.007 [-0.020, +0.008] | 0.06 / 0.06 | 3 / 6.5 / 0.65 | 0.736 [0.717, 0.755] | -0.061 [-0.083, -0.039] | -0.027 [-0.050, -0.002] |
+| 200 | +0.003 [+0.001, +0.005] | -0.003 [-0.016, +0.008] | 0.05 / 0.05 | 1 / 3 / 0.3 | 0.770 [0.753, 0.784] | -0.086 [-0.103, -0.068] | -0.045 [-0.062, -0.028] |
+| 400 | +0.001 [-0.000, +0.003] | -0.000 [-0.006, +0.006] | 0.04 / 0.04 | 1 / 2 / 0.65 | 0.782 [0.766, 0.795] | -0.085 [-0.100, -0.068] | -0.031 [-0.045, -0.017] |
+| 800 | +0.000 [-0.000, +0.001] | -0.000 [-0.002, +0.002] | 0.02 / 0.02 | 0.3 / 1 / 0.3 | 0.792 [0.777, 0.806] | -0.066 [-0.079, -0.052] | -0.011 [-0.020, -0.003] |
+
+#### banking77, teacher `qwen2.5:3b`: an audited label set
+
+- Raw output: `eval/results/audit-banking77-qwen2.5-3b/` (`report.json`, `meta.json`, `answers.npz`); command `python -m eval.audit` at `6aeb17e`; 4 CPUs (AMD EPYC 7763 64-Core Processor); wall 8m 06s; $0
+- 3,079 test rows; 868 of the 2,000 pool labels are wrong; 10 audits per budget
+- References on the same rows: the teacher's 2,000 labels 0.597 [0.580, 0.616], 2,000 gold labels 0.889 [0.878, 0.900]
+
+Kappa with gold, mean over the audits (95% interval over audits and test rows):
+
+| Audited labels | Gold alone (SD over audits) | Override | Loss correction | Override minus gold alone | Correction minus gold alone | Override minus teacher's labels | Correction minus teacher's labels |
+|---|---|---|---|---|---|---|---|
+| 10 | 0.063 [0.036, 0.087] (0.044) | - | - | - | - | - | - |
+| 25 | 0.124 [0.079, 0.163] (0.070) | - | - | - | - | - | - |
+| 50 | 0.281 [0.267, 0.295] (0.022) | 0.596 [0.579, 0.615] | 0.561 [0.533, 0.586] | +0.315 [+0.294, +0.337] | +0.280 [+0.245, +0.309] | -0.001 [-0.008, +0.006] | -0.036 [-0.060, -0.015] |
+| 100 | 0.420 [0.401, 0.438] (0.027) | 0.604 [0.587, 0.623] | 0.590 [0.568, 0.611] | +0.185 [+0.160, +0.209] | +0.171 [+0.152, +0.190] | +0.007 [-0.001, +0.015] | -0.007 [-0.024, +0.010] |
+| 200 | 0.583 [0.567, 0.599] (0.020) | 0.621 [0.604, 0.639] | 0.642 [0.624, 0.659] | +0.039 [+0.019, +0.059] | +0.059 [+0.039, +0.081] | +0.024 [+0.015, +0.033] | +0.045 [+0.031, +0.058] |
+| 400 | 0.722 [0.708, 0.739] (0.016) | 0.655 [0.638, 0.671] | 0.706 [0.691, 0.722] | -0.067 [-0.083, -0.052] | -0.016 [-0.029, -0.003] | +0.057 [+0.049, +0.066] | +0.109 [+0.096, +0.124] |
+| 800 | 0.827 [0.815, 0.839] (0.009) | 0.730 [0.715, 0.744] | 0.792 [0.779, 0.807] | -0.097 [-0.110, -0.085] | -0.035 [-0.045, -0.024] | +0.132 [+0.120, +0.145] | +0.195 [+0.180, +0.211] |
+
+Sensitivity of the correction, and every use at one fixed `C`. The distance is the total variation between the estimated and the true confusion rows, weighted by class size (0 is exact):
+
+| Audited labels | Second prior minus correction | True matrix minus correction | Distance: diagonal prior / second prior | Median `C`: gold / override / correction | Gold alone, `C` = 10 | Override minus gold alone, same `C` | Correction minus gold alone, same `C` |
+|---|---|---|---|---|---|---|---|
+| 50 | -0.037 [-0.058, -0.017] | +0.016 [-0.007, +0.038] | 0.39 / 0.40 | 30 / 6.5 / 3 | 0.268 [0.254, 0.282] | +0.336 [+0.316, +0.357] | +0.313 [+0.292, +0.334] |
+| 100 | -0.037 [-0.060, -0.019] | +0.033 [+0.018, +0.048] | 0.35 / 0.37 | 100 / 6.5 / 10 | 0.388 [0.372, 0.404] | +0.225 [+0.203, +0.246] | +0.214 [+0.194, +0.237] |
+| 200 | -0.028 [-0.039, -0.016] | +0.033 [+0.022, +0.045] | 0.29 / 0.31 | 100 / 10 / 10 | 0.544 [0.530, 0.559] | +0.083 [+0.064, +0.104] | +0.099 [+0.080, +0.120] |
+| 400 | -0.005 [-0.013, +0.003] | +0.036 [+0.029, +0.044] | 0.23 / 0.23 | 100 / 30 / 10 | 0.698 [0.684, 0.713] | -0.040 [-0.057, -0.024] | +0.009 [-0.005, +0.024] |
+| 800 | +0.000 [-0.003, +0.005] | +0.024 [+0.017, +0.031] | 0.15 / 0.16 | 100 / 10 / 10 | 0.814 [0.803, 0.827] | -0.084 [-0.098, -0.071] | -0.018 [-0.029, -0.009] |
+<!-- END generated:audit -->
 
 ### The student in a browser tab (M15)
 

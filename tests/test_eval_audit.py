@@ -17,9 +17,10 @@ from anvil.students.encoder import build_tiny_model, build_tiny_tokenizer
 from anvil.students.frozen import FrozenEncoder, LinearHead
 from anvil.teacher.base import Item
 from eval import audit, frontier, probe
-from eval.classify import CONFIG_DIR, load_config
+from eval.classify import CONFIG_DIR, RESULTS_DIR, load_config
 from eval.data import Sample
 from eval.noise import Pool
+from eval.render import load_runs, render_audit
 
 LABELS = ["world", "sports", "business", "sci_tech"]
 WORDS = {
@@ -379,6 +380,11 @@ def test_audit_end_to_end(tiny_run: Path, capsys: pytest.CaptureFixture[str]) ->
     meta = json.loads((folder / "meta.json").read_text())
     assert meta["spent_usd"] == 0.0
 
+    table = render_audit(load_runs(tiny_run, prefix="audit-"))
+    assert "| (d) |" in table
+    assert sum(line.startswith(("| 10 |", "| 20 |", "| 40 |")) for line in table.split("\n")) == 6
+    assert sum(line.startswith("| 6 |") for line in table.split("\n")) == 1  # gold alone only
+
     # The analysis alone gives the same report, and a second run reads the cells back.
     assert audit.main(["--answers", str(folder / "answers.npz")]) == 0
     assert (folder / "report.json").read_text() == text
@@ -387,6 +393,32 @@ def test_audit_end_to_end(tiny_run: Path, capsys: pytest.CaptureFixture[str]) ->
     before = [p.stat().st_mtime_ns for p in cells]
     assert audit.main(["ag_news", "--workers", "1"]) == 0
     assert [p.stat().st_mtime_ns for p in cells] == before
+
+
+def test_control_deals_the_same_confusions_to_other_inputs(
+    tiny_run: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(audit, "CONTROL_KS", (20, 40))
+    monkeypatch.setattr(audit, "C_KS", (40,))
+    assert audit.main(["ag_news", "--control", "--workers", "1"]) == 2  # needs the main run
+    assert audit.main(["ag_news", "--workers", "1"]) == 0
+    assert audit.main(["ag_news", "--control", "--workers", "1"]) == 0
+    main = json.loads((tiny_run / "audit-ag_news-qwen2.5-3b" / "report.json").read_text())
+    folder = tiny_run / "audit-control-ag_news-qwen2.5-3b"
+    report = json.loads((folder / "report.json").read_text())
+    cells = {(c["use"], c["k"]): c for c in main["analysis"]["cells"]}
+    assert [(r["use"], r["k"]) for r in report["rows"]] == [
+        (use, k) for k in (20, 40) for use in audit.CONTROL
+    ]
+    for row in report["rows"]:
+        # The real half is the main run's cell, on the same resamples.
+        assert row["real_minus_gold_alone"] == cells[row["use"], row["k"]]["minus_gold_alone"]
+        gap = row["control_minus_gold_alone"]["estimate"]
+        assert gap - row["real_minus_gold_alone"]["estimate"] == pytest.approx(
+            row["control_minus_real"]["estimate"]
+        )
+    table = render_audit(load_runs(tiny_run, prefix="audit-"))
+    assert table.count("| ag_news | 40 |") == 2
 
 
 def test_audit_needs_the_committed_heads(tiny_run: Path) -> None:
@@ -425,6 +457,9 @@ def test_fine_tuned_arm_trains_every_use(tiny_run: Path, monkeypatch: pytest.Mon
     assert rows["correct"]["vs_gold"]["kappa"] == pytest.approx(kappa)
     assert "minus_gold_alone" in rows["correct"]
     assert "minus_gold_alone" not in rows["gold"]
+    assert audit.main(["ag_news", "--workers", "1"]) == 0
+    table = render_audit(load_runs(tiny_run, prefix="audit-"))
+    assert "| Loss correction | 120 |" in table
 
 
 def test_ag_news_rows_are_a_seeded_draw(tiny_run: Path, tiny_pool: Pool) -> None:
@@ -432,3 +467,48 @@ def test_ag_news_rows_are_a_seeded_draw(tiny_run: Path, tiny_pool: Pool) -> None
     assert first.ids == again.ids
     assert len(set(first.ids)) == 60
     assert probe.AG_NEWS_TEST.size is None  # the shared config is untouched
+
+
+# ------------------------------------------------------------------------ what is committed
+
+
+@pytest.mark.parametrize("name", audit.DATASETS)
+def test_committed_report_follows_from_its_committed_answers(name: str) -> None:
+    folder = RESULTS_DIR / f"audit-{name}-qwen2.5-3b"
+    report = json.loads((folder / "report.json").read_text())
+    with np.load(folder / "answers.npz") as f:
+        saved = dict(f)
+    gold = [str(g) for g in saved["gold"]]
+    variants, ks = saved["variants"].tolist(), saved["ks"].tolist()
+    analysis = report["analysis"]
+    for ref in ("teacher_only", "gold_2000"):
+        kappa = cohen_kappa(gold, [str(a) for a in saved[ref]])
+        assert analysis["references"][ref]["estimate"] == pytest.approx(kappa)
+    means = {}
+    for cell in analysis["cells"]:
+        answers = saved["answers"][variants.index(cell["use"]), ks.index(cell["k"])]
+        kappas = [cohen_kappa(gold, [str(a) for a in draw]) for draw in answers]
+        assert cell["draws"] == pytest.approx(kappas)
+        means[cell["use"], cell["k"]] = np.mean(kappas)
+    teacher = analysis["references"]["teacher_only"]["estimate"]
+    for cell in analysis["cells"]:
+        mean = means[cell["use"], cell["k"]]
+        assert cell["minus_teacher_only"]["estimate"] == pytest.approx(mean - teacher)
+        if "minus_gold_alone" in cell and not cell["use"].endswith("_fixed_c"):
+            gap = mean - means["gold", cell["k"]]
+            assert cell["minus_gold_alone"]["estimate"] == pytest.approx(gap)
+    assert audit.verdicts(name, analysis) == report["hypotheses"]
+
+    # The two references are M14's heads on the same test rows.
+    for ref, teacher_name in (("teacher_only", "qwen2.5-3b"), ("gold_2000", "gold")):
+        with np.load(RESULTS_DIR / f"probe-{name}-{teacher_name}" / "logits.npz") as probe_run:
+            theirs = dict(
+                zip(
+                    probe_run["test.ids"].tolist(),
+                    probe_run["test.logits"].argmax(axis=1).tolist(),
+                    strict=True,
+                )
+            )
+            assert probe_run["labels"].tolist() == saved["labels"].tolist()
+        same = [theirs[i] == a for i, a in zip(saved["ids"], saved[ref], strict=True)]
+        assert np.mean(same) >= 0.999  # the embeddings were computed on another CPU

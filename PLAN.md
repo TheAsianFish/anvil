@@ -1027,6 +1027,16 @@ them is committed, and each milestone re-measures what it relies on).
   estimate of the matrix from a wrong noise model, and every use at the pilot's fixed `C` of 10.
   The fine-tuned confirmation is one draw at k = 200 on Banking77 with four trainings
   (teacher, gold, override, correction) in parallel, one thread each.
+  Control added after the main run, with its prediction committed before it ran. The run showed
+  the correction falling below gold alone from 400 labels on, on both datasets, and the teacher's
+  true matrix did not cure it at 800. More data under a true noise model should not hurt, so the
+  model must be wrong: the correction assumes a mistake depends on the class alone, and M8 found
+  the teacher's follow the input. `python -m eval.audit --control` repeats the correction at 200,
+  400 and 800 on the same audits with M8's `pair` corruption, the teacher's exact confusion
+  matrix dealt to random inputs of each class. Prediction, for both datasets at 400 and 800: the
+  control's correction is not below gold alone (its interval is not entirely under zero) and is
+  above the real labels' (interval above zero). If it fails, the input-dependence explanation is
+  withdrawn.
 
 **Rejected.**
 
