@@ -12,7 +12,7 @@ fresh process per condition and compares the SHA-256 of the final weights:
   machines can be different chips, one with AVX-512 and one without.
 
 Raw output: `eval/results/threads-ag_news-qwen2.5-3b/` (`report.json`, `meta.json`). About
-four minutes of CPU; the labels are replayed from `eval/labels/`.
+six minutes of CPU; the labels are replayed from `eval/labels/`.
 """
 
 from __future__ import annotations

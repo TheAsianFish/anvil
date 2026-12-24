@@ -35,6 +35,8 @@ live tests and evals are skipped without it and nothing else needs it.
 | `make eval-shift` | M9: the served Banking77 bundle off-distribution (its test split, CLINC150's out-of-scope utterances, AG News; max softmax against max logit, energy, k-NN and Mahalanobis scores). Datasets pinned in `eval/shift.yaml`; exports the bundle when `make eval-export` has not; about 20 min of CPU once the student exists. `python -m eval.shift --scores eval/results/shift-banking77-gold/scores.npz` re-runs the analysis from the committed scores without a model |
 | `make eval-coverage` | M10, M11: a seeded simulation of how often the one-sided percentile and BCa bootstrap bounds and the exact (Clopper-Pearson) and Wilson bounds on the agreement count cover the population kappa (kappa {0.85, 0.9, 0.95} x items {100, 250, 500} x labels {4, 77}) and how often the threshold search's chosen threshold truly keeps its target, plus the count bounds' exact pointwise coverage of the agreement rate; offline, about 30 s on two cores. `python -m eval.coverage --check` re-runs it and compares the counts with the committed report (CI does, under a 60 s timeout) |
 | `make eval-extract-cascade` | M12: the tagger in the cascade from the committed extraction predictions (`python -m eval.extract --predictions eval/results/extract-mit_restaurant-gold/report.json`; no model, about 20 s): F1-vs-coverage curve, thresholds at F1 0.9 and 0.95 under the point, percentile and BCa rules (`calibrate.choose_statistic_threshold` on `extraction.entity_f1_statistic`), 200 unseen-half splits, M4's error kinds either side of the threshold and the per-kind AUROC of the confidence; writes `eval/results/cascade-extract-<dataset>-<teacher>/`. A full `make eval-extract` runs it on its own report |
+| `make eval-probe` | M14: a frozen `all-MiniLM-L6-v2` (revision pinned) with a linear head on the 2,000 pool labels of both M8 datasets, under gold and under the local teacher's committed labels, against the committed fine-tuned students (paired on the held-out ids and, for Banking77, on the test split's committed ModernBERT logits); the label-name lookup, five fresh gold draws, MTEB's protocol, 10/30/all examples per intent beside Casanueva et al. 2020, the `exact` thresholds, and one head-less encoder exported to ONNX and gated through all four heads. Downloads the encoder and `mteb/banking77`; embeddings are cached under `$ANVIL_HOME/eval/probe/`. Reads the committed `classify-*`, `noise-*` and `shift-*` reports |
+| `make eval-threads` | M14: SHA-256 of the weights after 40 same-seed training steps, in a new process per condition: 4 threads twice, 4 threads with the CPU shared, 2 threads, 4 threads on AVX2 kernels only. Run it on an otherwise idle machine; about 6 min |
 | `make bench` | latency, throughput and cost table (M5) |
 | `make docker` | build the CLI image and the torch-free serving image (`--target serve`) |
 | `anvil push <export> --repo ns/name [--dry-run]` | write the model card (`README.md`) into an export and upload it to the Hugging Face Hub; needs `HF_TOKEN` unless `--dry-run` |
@@ -72,7 +74,7 @@ anvil/            package: spec, teacher/, store, students/, train/, evaluate/,
                   pooled statistic since M12) +
                   export + runtime + serve (M5), outputs + chat + generation + merge,
                   students/generator.py, train/generator.py, evaluate/sql.py,
-                  generation.py, judge.py (M6), hub (model card + push, M7),
+                  generation.py, judge.py (M6), students/frozen.py (M14), hub (model card + push, M7),
                   pipeline, cli
 examples/toy/     the toy ticket-triage task used by the demo and the tests
 examples/toy-extract/  the toy restaurant-slot extraction task (demo and tests)
@@ -85,7 +87,8 @@ eval/             classify.py, extract.py and generate.py (the parity harnesses;
                   calibration.py,
                   export.py and bench.py (M5, on the student student.py finds), coverage.py
                   (M10, the bound and threshold-search simulation), flag.py (M13, out-of-fold
-                  flagging of the teacher's labels), shift.py
+                  flagging of the teacher's labels), probe.py (M14, the frozen encoder with a
+                  linear head), threads.py (M14, weight hashes of same-seed trainings), shift.py
                   and shift.yaml (M9, the bundle off-distribution), data.py
                   (pinned dataset loaders), render.py (RESULTS.md tables),
                   classify/*.yaml, extract/*.yaml and generate/*.yaml (dataset, sample, ceiling

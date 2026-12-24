@@ -18,6 +18,7 @@ from eval import calibration, probe, threads
 from eval.classify import CONFIG_DIR, load_config
 from eval.data import Sample
 from eval.noise import Pool
+from eval.render import _outside_lines, load_runs, render_probe, render_threads
 
 LABELS = ["world", "sports", "business", "sci_tech"]
 WORDS = {
@@ -270,6 +271,43 @@ def test_probe_end_to_end(tiny_run: Path, capsys: pytest.CaptureFixture[str]) ->
     teacher_rows = json.loads((tiny_run / "probe-ag_news-qwen2.5-3b/report.json").read_text())
     assert set(teacher_rows["lookup"]) == {"name", "name and description"}
 
+    text = render_probe(load_runs(tiny_run, prefix="probe-"))
+    for key in ("(b)", "(c)", "(d)"):
+        assert text.count(f"| {key} |") == 1
+    assert text.count("| (e) |") == 2
+    assert "n/a (no predictions kept)" in text
+    assert "0.900 / 0.900" in text  # ModernBERT's two seeds
+
+
+def test_render_probe_shows_the_outside_rows_beside_the_published_ones() -> None:
+    spread = {"mean": 0.8, "min": 0.79, "max": 0.81}
+    outside = {
+        "mteb": {
+            "test_rows": 3080,
+            "fits": 10,
+            "examples_per_label": 8,
+            "mean": 0.8,
+            "published_mean": 0.8004,
+            "accuracy": [0.8] * 10,
+            "published": list(probe.MTEB_PUBLISHED),
+            "largest_fit_gap_rows": 3,
+        },
+        "casanueva": {
+            "test_rows": 3080,
+            "draws": 5,
+            "probe": {k: {"accuracy": spread} for k in ("10", "30", "full")},
+            "published": probe.CASANUEVA,
+        },
+    }
+    text = "\n".join(_outside_lines(outside))
+    assert "| 80.00 (79.00-81.00) | 80.00 (79.00-81.00) | 80.00 |" in text
+    assert "| 83.42 | 90.03 | 93.66 |" in text
+    assert "published 0.8004" in text
+
+
+def test_mteb_published_fits_average_to_the_leaderboard_number() -> None:
+    assert round(float(np.mean(probe.MTEB_PUBLISHED)), 4) == 0.8004
+
 
 def test_probe_refuses_runs_scored_on_other_inputs(tiny_run: Path) -> None:
     path = tiny_run / "classify-ag_news-gold" / "report.json"
@@ -337,4 +375,16 @@ def test_thread_check_compares_weight_hashes(tmp_path: Path) -> None:
         {"condition": "both", "runs": [first, second]},
         {"condition": "mixed", "runs": [first, third]},
     ]
-    assert threads.summarise(rows) == {"one": True, "both": True, "mixed": False}
+    same = threads.summarise(rows)
+    assert same == {"one": True, "both": True, "mixed": False}
+    report = {
+        "steps": 2,
+        "dataset": "toy",
+        "teacher": "rules",
+        "student": student,
+        "conditions": rows,
+        "same_weights_as_first": same,
+    }
+    text = render_threads([("threads-toy", report, {})])
+    assert text.count("| yes |") == 2
+    assert text.count("| **no** |") == 1
