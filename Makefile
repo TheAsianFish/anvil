@@ -1,5 +1,5 @@
 .PHONY: help sync check fmt lint typecheck test test-live record demo wheel-check docker spike-onnx \
-	eval-classify eval-extract eval-extract-cascade eval-generate eval-select eval-frontier eval-calibration eval-export eval-noise eval-flag eval-shift eval-coverage eval-probe bench \
+	eval-classify eval-extract eval-extract-cascade eval-generate eval-select eval-frontier eval-calibration eval-export eval-noise eval-flag eval-shift eval-coverage eval-probe eval-threads bench \
 	results clean
 
 UV ?= uv
@@ -95,6 +95,10 @@ eval-coverage: ## M10/M11 coverage of the bootstrap and count bounds and of the 
 
 eval-probe: ## M14 a frozen MiniLM with a linear head beside the fine-tuned students, MTEB and Casanueva et al. (minutes of CPU), then RESULTS.md
 	$(RUN) --group eval python -m eval.probe
+	$(RUN) python -m eval.render
+
+eval-threads: ## M14 do two same-seed trainings end at the same weights? 4 threads twice, a shared CPU, 2 threads, AVX2 only (about 4 min), then RESULTS.md
+	$(RUN) --group eval python -m eval.threads
 	$(RUN) python -m eval.render
 
 bench: ## M5 latency, throughput and $ per 1k: PyTorch vs ONNX vs the HTTP server (after eval-export)

@@ -1,4 +1,4 @@
-"""`make eval-probe` on a tiny random encoder and synthetic rows."""
+"""`make eval-probe` and `make eval-threads` on a tiny random encoder and synthetic rows."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from anvil.evaluate.metrics import cohen_kappa
 from anvil.students.encoder import build_tiny_model, build_tiny_tokenizer
 from anvil.students.frozen import FrozenEncoder, LinearHead
 from anvil.teacher.base import Item
-from eval import calibration, probe
+from eval import calibration, probe, threads
 from eval.classify import CONFIG_DIR, load_config
 from eval.data import Sample
 from eval.noise import Pool
@@ -307,3 +307,34 @@ def test_calibration_will_not_overwrite_a_fine_tuned_report(
     (folder / "report.json").write_text("{}")
     assert calibration.main(["banking77", "--logits", str(folder / "logits.npz")]) == 2
     assert "frozen-encoder probe" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------------- threads
+
+
+def test_thread_check_compares_weight_hashes(tmp_path: Path) -> None:
+    from anvil.spec import StudentSpec
+
+    texts, y = _rows(32, 0)
+    student = StudentSpec(epochs=1, validation_fraction=0.0, max_length=16).model_dump()
+    inputs = tmp_path / "inputs.json"
+    inputs.write_text(json.dumps({"student": student, "labels": LABELS, "texts": texts, "y": y}))
+    import torch
+
+    before = torch.get_num_threads()
+    try:
+        first, second = threads.train_once(inputs, 1), threads.train_once(inputs, 1)
+        other = json.loads(inputs.read_text())
+        other["student"]["seed"] = 1
+        inputs.write_text(json.dumps(other))
+        third = threads.train_once(inputs, 1)
+    finally:
+        torch.set_num_threads(before)
+    assert first["steps"] == 2
+    assert first["sha256"] == second["sha256"] != third["sha256"]
+    rows: list[dict[str, object]] = [
+        {"condition": "one", "runs": [first]},
+        {"condition": "both", "runs": [first, second]},
+        {"condition": "mixed", "runs": [first, third]},
+    ]
+    assert threads.summarise(rows) == {"one": True, "both": True, "mixed": False}
