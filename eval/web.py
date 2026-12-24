@@ -217,6 +217,8 @@ def score(
     reference = [head.head.labels[i] for i in fp32.argmax(axis=1)]
     answers = head.answers(x)
     rows = np.flatnonzero(answers).tolist()
+    was_right = np.array([a == b for a, b in zip(reference, gold, strict=True)])
+    is_right = np.array([a == b for a, b in zip(predicted, gold, strict=True)])
 
     def on(labels: Sequence[str]) -> Report:
         return {
@@ -231,6 +233,8 @@ def score(
         "n": len(gold),
         "coverage": float(answers.mean()),
         "vs_gold": on(gold),
+        "right_only_in_fp32": int((was_right & ~is_right).sum()),
+        "right_only_in_int8": int((is_right & ~was_right).sum()),
         "agrees_with_fp32": accuracy(reference, predicted),
         "agrees_with_fp32_answered": accuracy(
             [reference[i] for i in rows], [predicted[i] for i in rows]

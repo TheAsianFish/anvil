@@ -78,6 +78,7 @@ def test_score_separates_answered_inputs() -> None:
     got = web.score(head, x, fp32, ["c0", "c1", "c1", "c1"], None)
     assert got["coverage"] == 0.5
     assert got["agrees_with_fp32"] == 0.75
+    assert (got["right_only_in_fp32"], got["right_only_in_int8"]) == (1, 0)
     assert got["agrees_with_fp32_answered"] == 1.0
     assert "vs_teacher" not in got
 
