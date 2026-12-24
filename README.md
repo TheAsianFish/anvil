@@ -40,7 +40,7 @@ GitHub release is published, and `anvil push` uploads a student to the
 Hugging Face Hub with a model card written from its measured numbers
 ([RELEASE.md](RELEASE.md)). No Claude label has been bought yet: most numbers
 below were measured with the dataset's gold labels standing in for the
-teacher, and the fallible-teacher rows (M8, M13, M14) with `qwen2.5:3b`, a local
+teacher, and the fallible-teacher rows (M8, M13, M14, M16) with `qwen2.5:3b`, a local
 open model served by Ollama. The runs that need a key are listed with their
 cost under "To measure" in [RESULTS.md](RESULTS.md).
 
@@ -274,6 +274,7 @@ flowchart LR
 | `anvil/serve.py` | `anvil serve`: FastAPI `/predict`, `/healthz`, `/metrics`; inputs under the threshold go to the teacher in one batch per request; every teacher failure degrades to the student's answer |
 | `eval/calibration.py`, `eval/export.py`, `eval/bench.py` | `make eval-calibration` (temperature, coverage, and the split study of whether a threshold holds on unseen inputs), `make eval-export` (parity and the int8 layer probe), `make bench` |
 | `anvil/students/frozen.py`, `eval/probe.py`, `eval/threads.py` | A frozen sentence encoder with linear heads and its head-less export (`export_encoder`); `make eval-probe` compares it with the fine-tuned students and two outside results, `make eval-threads` hashes the weights of same-seed trainings |
+| `eval/audit.py` | `make eval-audit`: k audited gold labels alone, over the teacher's labels, and as a loss correction through the confusion matrix they estimate; one objective for all three, with the exchange rate and its interval over audits and test rows |
 | `anvil/chat.py`, `anvil/students/generator.py`, `anvil/train/generator.py` | The generation student: each answer placed in the model's own chat template with the prompt tokens masked, checked (the generation prompt is a token prefix, the answer ends at end-of-turn and decodes back to the teacher's text); `LoraGenerator` (PEFT LoRA on every linear layer, greedy decoding with every setting explicit; `tiny` is a random-init two-layer Qwen2 over bytes); early stopping on validation exact match |
 | `anvil/evaluate/sql.py`, `anvil/evaluate/judge.py`, `anvil/merge.py` | Execution match in an in-memory SQLite copy of the question's table (authorizer, step limit, case-insensitive text); a Claude judge on a seeded sample, compared item by item with execution match; the adapter merged into the base weights, kept only if it answers the probes exactly as the adapter did |
 | `eval/generate.py`, `eval/wikisql.py` | `make eval-generate` on WikiSQL: zero-shot baseline, rows-doubled check, slices, judge sample, merged export; `--rescore` scores stored queries again without retraining |
@@ -545,6 +546,36 @@ examples per intent the probe reaches 84.9%, 90.0% and 93.0% accuracy, against 8
 and 93.7% for fine-tuned BERT-large and 85.2%, 90.6% and 93.4% for the best frozen encoders in
 Casanueva et al. (quoted; their few-shot subsets and head differ from mine).
 
+**How should I spend a labelling budget? (M16).** Suppose a cheap model has labelled 2,000
+inputs and I can pay for k correct labels on the same ones. I audited 50 to 800 of `qwen2.5:3b`'s
+labels, ten times each, and scored a frozen MiniLM with a linear head on the official test splits:
+
+| | Banking77 (77 intents, 43% of the labels wrong) | AG News (4 topics, 24% wrong) |
+|---|---|---|
+| 2,000 teacher labels alone, kappa with gold | 0.597 | 0.680 |
+| They are worth this many gold labels [95% CI] | **215** [195, 237] | **70** [59, 81] |
+| 200 gold labels: alone / with the teacher's, loss-corrected | 0.583 / 0.642 | 0.779 / 0.758 |
+| 800 gold labels: alone / with the teacher's, loss-corrected | 0.827 / 0.792 | 0.823 / 0.810 |
+| Gold alone is better from | 345 [306, 389] | 106 [81, 221] |
+
+What that means for a budget, on these two tasks:
+
+- **Cheap labels win only while gold is very scarce.** One gold label did the work of about 9
+  (Banking77) or 29 (AG News) teacher labels.
+- **In between, use both.** Estimate the teacher's confusion matrix from the audited labels and
+  train through it. This is worth up to about 0.05 kappa over the better of the two sources in a
+  narrow window, and it needs around 200 labels for 77 classes: with 50 it is worse than not
+  auditing.
+- **After that, throw the cheap labels away.** The crossover is 4 to 5 gold labels per intent on
+  Banking77 and about 26 per topic on AG News. At 800 gold labels, adding the teacher's makes
+  the student worse on both, even when its true confusion matrix is known.
+
+The last point surprised me: extra data should not hurt a correct noise model. The model is what is
+wrong. It assumes a mistake depends only on the true class, and this teacher's mistakes follow the
+input. Dealing the same confusions to random inputs, with the prediction committed first, removes
+the deficit on both datasets. One of the four registered hypotheses failed: on AG News the
+correction does beat gold alone at 50 labels.
+
 **A fallible teacher (M8).** The same harness, sample and student with a teacher
 that can be wrong: `qwen2.5:3b` served by Ollama on the same CPU (weights pinned
 by digest, labels committed under `eval/labels/` so every later run replays them
@@ -728,7 +759,7 @@ Planned in PLAN.md, evolution round 2:
   student flags the teacher's errors at AUROC about 0.7 against 0.9 for uniform noise,
   because systematic class confusions look like real labels; see Results)
 
-Planned in PLAN.md, evolution round 3 (M14 and M15 built):
+Planned in PLAN.md, evolution round 3 (all built):
 
 - [x] M14: does fine-tuning earn its cost at 2,000 labels? A frozen sentence encoder with a
   linear head beside the fine-tuned students (it beats ModernBERT on Banking77's test split by
@@ -738,8 +769,10 @@ Planned in PLAN.md, evolution round 3 (M14 and M15 built):
   typed input through `onnxruntime-web`, with its latency, the cascade's decision and the
   teacher's committed label for the nearest example (5 of 2,026 labels differ from Python's,
   none on an input either side would answer; see Results)
-- [ ] M16: what is a teacher label worth in gold labels? A small audited set used alone, as
-  overrides and as a confusion-matrix loss correction (`make eval-audit`)
+- [x] M16: what is a teacher label worth in gold labels? A small audited set used alone, as
+  overrides and as a confusion-matrix loss correction (2,000 local-teacher labels are worth 215
+  gold labels on Banking77 and 70 on AG News; past about 345 and 106 gold alone is better,
+  because the teacher's mistakes follow the input; see Results)
 
 Still open, each needing a key or the owner's own code:
 
