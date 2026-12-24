@@ -1,0 +1,22 @@
+{
+  "command": "python -m eval.threads",
+  "git_sha": "5bacf0a33f9a01a5535fc54430ac2ff9296b2a7a",
+  "git_dirty": false,
+  "anvil": "0.1.0",
+  "python": "3.12.16",
+  "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+  "cpus": 4,
+  "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+  "versions": {
+    "torch": "2.14.1+cpu",
+    "transformers": "5.20.1",
+    "numpy": "2.5.4",
+    "scikit-learn": "1.9.1",
+    "datasets": "5.1.0",
+    "anthropic": "1.15.0"
+  },
+  "teacher_model": "qwen2.5:3b",
+  "wall_seconds": 349.0,
+  "spent_usd": 0.0,
+  "finished_at": "2026-12-24T04:00:03Z"
+}

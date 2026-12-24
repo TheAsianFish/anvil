@@ -15,7 +15,7 @@ from anvil.students.encoder import build_tiny_model, build_tiny_tokenizer
 from anvil.students.frozen import FrozenEncoder, LinearHead
 from anvil.teacher.base import Item
 from eval import calibration, probe, threads
-from eval.classify import CONFIG_DIR, load_config
+from eval.classify import CONFIG_DIR, RESULTS_DIR, load_config
 from eval.data import Sample
 from eval.noise import Pool
 from eval.render import _outside_lines, load_runs, render_probe, render_threads
@@ -318,6 +318,25 @@ def test_probe_refuses_runs_scored_on_other_inputs(tiny_run: Path) -> None:
     assert probe.main(["ag_news"]) == 2
     path.unlink()
     assert probe.main(["ag_news"]) == 2
+
+
+@pytest.mark.parametrize("name", probe.DATASETS)
+@pytest.mark.parametrize("teacher", ["gold", "qwen2.5-3b"])
+def test_committed_report_follows_from_its_committed_logits(name: str, teacher: str) -> None:
+    folder = RESULTS_DIR / f"probe-{name}-{teacher}"
+    report = json.loads((folder / "report.json").read_text())
+    saved = np.load(folder / "logits.npz")
+    head = LinearHead.load(folder / "head.npz")
+    assert list(head.labels) == [str(x) for x in saved["labels"]]
+    for split, key in (("heldout", ""), ("test", "test.")):
+        stats = report[split] if split == "heldout" else report[split]["all"]
+        gold = [str(g) for g in saved[f"{key}gold"]]
+        answers = [str(a) for a in saved[f"{key}logits"].argmax(axis=1)]
+        assert stats["vs_gold"]["kappa"] == pytest.approx(cohen_kappa(gold, answers))
+    assert (
+        probe.verdicts(name, "gold" if teacher == "gold" else "qwen", report)
+        == report["hypotheses"]
+    )
 
 
 def test_embedder_reads_its_cache_back(tmp_path: Path) -> None:

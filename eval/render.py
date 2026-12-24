@@ -2372,9 +2372,10 @@ def render_ledger(results_dir: Path) -> str:
         report = (
             json.loads(report_path.read_text(encoding="utf-8")) if report_path.exists() else {}
         )
+        named = report.get("teacher")
         teacher = _first(
             meta.get("teacher_model"),
-            (report.get("teacher") or {}).get("model"),
+            named.get("model") if isinstance(named, dict) else named,
             (report.get("source") or {}).get("teacher_model"),
         )
         wall = _first(meta.get("wall_seconds"), meta.get("wall_time_s"))
