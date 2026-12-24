@@ -116,8 +116,8 @@
         "engine": "onnxruntime (CPython), int8, one input at a time, tokenizer and graph",
         "threads": 1,
         "n": 477,
-        "p50_ms": 3.7433859999964625,
-        "p95_ms": 6.039417999954821
+        "p50_ms": 3.7362670000220533,
+        "p95_ms": 6.049654000071314
       },
       "python_without_graph_fusions": {
         "answers": 994,
@@ -206,8 +206,8 @@
         "engine": "onnxruntime (CPython), int8, one input at a time, tokenizer and graph",
         "threads": 1,
         "n": 496,
-        "p50_ms": 1.348572499864531,
-        "p95_ms": 2.6296769999021308
+        "p50_ms": 1.3340609999659137,
+        "p95_ms": 2.6100054999460554
       },
       "python_without_graph_fusions": {
         "answers": 1032,

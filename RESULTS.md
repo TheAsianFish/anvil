@@ -50,8 +50,8 @@ directory under `eval/results/`.
 | `shift-banking77-gold` | eval-shift | gold | `python -m eval.shift --teacher gold` | `773e679` | 10m 59s | $0.00 |
 | `spike-onnx-export` | spike-onnx | n/a | `uv run python eval/spikes/onnx_export_spike.py --out eval/results/spike-onnx-export` | `94389b5` | 5m 10s | $0.00 |
 | `threads-ag_news-qwen2.5-3b` | eval-threads | qwen2.5:3b | `python -m eval.threads` | `5bacf0a` | 5m 49s | $0.00 |
-| `web-export` | site-assets | qwen2.5:3b | `python -m eval.web` | `9d110a0` (uncommitted changes) | 1m 04s | $0.00 |
-| **Total (34 runs)** | | | | | 14h 06m 43s | $0.00 |
+| `web-export` | site-assets | qwen2.5:3b | `python -m eval.web` | `3a1fe5a` | 1m 04s | $0.00 |
+| **Total (34 runs)** | | | | | 14h 06m 42s | $0.00 |
 
 Dollars are the sum of the `usage` of each teacher call, priced in `anvil/teacher/pricing.py`; a run whose teacher is `gold` makes no calls and costs $0. Wall time is the invocation's `wall_seconds`; for the frontier runs that is the figure the frontier section below treats as the run's time, and the training + selection time it also lists is not added again. A run that resumed an earlier invocation counts only its own. Totals skip runs that did not record a field.
 <!-- END generated:ledger -->
@@ -664,7 +664,7 @@ gold labels. Added after the results above, so exploratory, not a registered hyp
 ### The student in a browser tab (M15)
 
 <!-- BEGIN generated:web -->
-- Raw output: `eval/results/web-export/` (`python -m eval.web` at `9d110a0` (uncommitted changes), Intel(R) Xeon(R) 6975P-C, onnxruntime 1.31.0)
+- Raw output: `eval/results/web-export/` (`python -m eval.web` at `3a1fe5a`, Intel(R) Xeon(R) 6975P-C, onnxruntime 1.31.0)
 - Shipped encoder: `site/public/model/encoder.int8.onnx`, 23.3 MB, SHA-256 `2eb83ac26ee3`
 
 Not run in a browser yet: `make bench-web`.

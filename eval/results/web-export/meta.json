@@ -1,7 +1,7 @@
 {
   "command": "python -m eval.web",
-  "git_sha": "9d110a0e52d8fa802cd3583ad64f073f93c8633d",
-  "git_dirty": true,
+  "git_sha": "3a1fe5abf59eb51ae6252d45558094946f79ee93",
+  "git_dirty": false,
   "anvil": "0.1.0",
   "python": "3.12.16",
   "platform": "Linux-7.0.0-1021-aws-x86_64-with-glibc2.43",
@@ -17,7 +17,7 @@
   },
   "teacher_model": "qwen2.5:3b",
   "n_resamples": 1000,
-  "wall_seconds": 64.2,
+  "wall_seconds": 63.6,
   "spent_usd": 0.0,
-  "finished_at": "2026-12-24T11:57:08Z"
+  "finished_at": "2026-12-24T12:01:44Z"
 }
