@@ -102,7 +102,7 @@ eval-threads: ## M14 do two same-seed trainings end at the same weights? 4 threa
 	$(RUN) --group eval python -m eval.threads
 	$(RUN) python -m eval.render
 
-eval-audit: ## M16 what is a teacher label worth in gold labels? k audited labels alone, as overrides and as a loss correction (about 30 min of CPU), then RESULTS.md
+eval-audit: ## M16 what is a teacher label worth in gold labels? k audited labels alone, as overrides and as a loss correction (about 45 min of CPU), then RESULTS.md
 	$(RUN) --group eval python -m eval.audit
 	$(RUN) --group eval python -m eval.audit --control
 	$(RUN) --group eval python -m eval.audit --weighted

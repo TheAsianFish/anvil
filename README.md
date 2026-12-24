@@ -556,25 +556,29 @@ labels, ten times each, and scored a frozen MiniLM with a linear head on the off
 | They are worth this many gold labels [95% CI] | **215** [195, 237] | **70** [59, 81] |
 | 200 gold labels: alone / with the teacher's, loss-corrected | 0.583 / 0.642 | 0.779 / 0.758 |
 | 800 gold labels: alone / with the teacher's, loss-corrected | 0.827 / 0.792 | 0.823 / 0.810 |
-| Gold alone is better from | 345 [306, 389] | 106 [81, 221] |
+| Gold alone beats that correction from | 345 [306, 389] | 106 [81, 221] |
+| The same correction, a teacher label counting for less: 200 / 800 | **0.697** / **0.835** | **0.788** / **0.824** |
 
 What that means for a budget, on these two tasks:
 
-- **Cheap labels win only while gold is very scarce.** One gold label did the work of about 9
+- **On their own, cheap labels win only while gold is very scarce.** One gold label did the work of about 9
   (Banking77) or 29 (AG News) teacher labels.
-- **In between, use both.** Estimate the teacher's confusion matrix from the audited labels and
-  train through it. This is worth up to about 0.05 kappa over the better of the two sources in a
-  narrow window, and it needs around 200 labels for 77 classes: with 50 it is worse than not
-  auditing.
-- **After that, throw the cheap labels away.** The crossover is 4 to 5 gold labels per intent on
-  Banking77 and about 26 per topic on AG News. At 800 gold labels, adding the teacher's makes
-  the student worse on both, even when its true confusion matrix is known.
+- **Do not count a teacher label as much as a gold one.** Modelling the teacher's mistakes with a
+  confusion matrix is not enough: at equal weight its labels start to hurt from 4 to 5 gold
+  labels per intent on Banking77 and about 26 per topic on AG News, and at 800 they hurt even
+  when the true matrix is known.
+- **Keep them at a small weight, chosen on the gold labels you bought** (typically 0.03 to 0.1).
+  At 200 gold labels on Banking77 that is 0.115 kappa over gold alone, twice the equal-weight
+  gain. It was not below gold alone at any budget I tried; the gain fades to +0.009 at 800 on
+  Banking77 and is not detectable from 200 on AG News.
+- **With 50 labels for 77 classes, do not expect an audit to help.** No use of them beat the
+  teacher's labels alone there.
 
-The last point surprised me: extra data should not hurt a correct noise model. The model is what is
+The harm surprised me: extra data should not hurt a correct noise model. The model is what is
 wrong. It assumes a mistake depends only on the true class, and this teacher's mistakes follow the
 input. Dealing the same confusions to random inputs, with the prediction committed first, removes
-the deficit on both datasets. One of the four registered hypotheses failed: on AG News the
-correction does beat gold alone at 50 labels.
+the deficit on both datasets. The weighted row is a follow-up I ran after seeing that. One of the
+four registered hypotheses failed: on AG News the correction does beat gold alone at 50 labels.
 
 **A fallible teacher (M8).** The same harness, sample and student with a teacher
 that can be wrong: `qwen2.5:3b` served by Ollama on the same CPU (weights pinned
@@ -771,8 +775,9 @@ Planned in PLAN.md, evolution round 3 (all built):
   none on an input either side would answer; see Results)
 - [x] M16: what is a teacher label worth in gold labels? A small audited set used alone, as
   overrides and as a confusion-matrix loss correction (2,000 local-teacher labels are worth 215
-  gold labels on Banking77 and 70 on AG News; past about 345 and 106 gold alone is better,
-  because the teacher's mistakes follow the input; see Results)
+  gold labels on Banking77 and 70 on AG News; counted like gold they hurt past about 345 and
+  106, because the teacher's mistakes follow the input, and at a small chosen weight they do
+  not; see Results)
 
 Still open, each needing a key or the owner's own code:
 

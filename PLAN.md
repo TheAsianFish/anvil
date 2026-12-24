@@ -1049,12 +1049,15 @@ them is committed, and each milestone re-measures what it relies on).
   Outcome (M16 built). (a), (b) and (c) held, (d) failed. (a) 2,000 teacher labels are worth 215
   [195, 237] gold labels on Banking77 (254 with `C` fixed). (b) Correction with 200 audited
   labels gains +0.045 over the teacher's labels and +0.059 over the 200 alone. (c) From 400 on the
-  teacher's labels add less than nothing: the correction is 0.016 and 0.035 below gold alone at
+  teacher's labels, at equal weight, add less than nothing: the correction is 0.016 and 0.035 below gold alone at
   400 and 800. (d) On AG News the rate is 70 [59, 81], but correction beats gold alone at 50
   audited labels (+0.102). The control's prediction held on both datasets: with the same
   confusions on random inputs the correction is not below gold alone, so the class-only noise
   model is what fails. The fine-tuned confirmation fitted its 30 minutes: correction gains +0.025
-  and +0.027 on one audit, the same sign, below (b)'s bar, and level with an override.
+  and +0.027 on one audit, the same sign, below (b)'s bar, and level with an override. The weighted follow-up's prediction
+  held too: with the weight chosen on the audited labels the correction is below gold alone at no
+  budget, +0.050 and +0.009 at 400 and 800 on Banking77 and level on AG News. The harm belongs to
+  the equal weight, and the advice is to weigh the teacher's labels down, not to discard them.
 
 **Rejected.**
 

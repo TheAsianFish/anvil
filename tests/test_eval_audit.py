@@ -563,3 +563,24 @@ def test_committed_report_follows_from_its_committed_answers(name: str) -> None:
             assert probe_run["labels"].tolist() == saved["labels"].tolist()
         same = [theirs[i] == a for i, a in zip(saved["ids"], saved[ref], strict=True)]
         assert np.mean(same) >= 0.999  # the embeddings were computed on another CPU
+
+
+@pytest.mark.parametrize("name", audit.DATASETS)
+def test_committed_weighted_report_follows_from_its_answers(name: str) -> None:
+    folder = RESULTS_DIR / f"audit-weighted-{name}-qwen2.5-3b"
+    report = json.loads((folder / "report.json").read_text())
+    with np.load(RESULTS_DIR / report["source"]["run"] / "answers.npz") as f:
+        gold = [str(g) for g in f["gold"]]
+        ks = f["ks"].tolist()
+        alone = f["answers"][f["variants"].tolist().index("gold")]
+    with np.load(folder / "answers.npz") as f:
+        weighted = f["weighted"]
+    for row, answers in zip(report["rows"], weighted, strict=True):
+        ours, theirs = (
+            np.mean([cohen_kappa(gold, [str(a) for a in draw]) for draw in draws])
+            for draws in (answers, alone[ks.index(row["k"])])
+        )
+        assert row["weighted"]["estimate"] == pytest.approx(ours)
+        assert row["weighted_minus_gold_alone"]["estimate"] == pytest.approx(ours - theirs)
+    late = [r["weighted_minus_gold_alone"]["high"] for r in report["rows"] if r["k"] >= 400]
+    assert report["prediction_held"] == all(high >= 0 for high in late)

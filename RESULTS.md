@@ -22,6 +22,8 @@ directory under `eval/results/`.
 | `audit-control-ag_news-qwen2.5-3b` | eval-audit | qwen2.5:3b | `python -m eval.audit --control` | `dfc7bc4` | 0m 34s | $0.00 |
 | `audit-control-banking77-qwen2.5-3b` | eval-audit | qwen2.5:3b | `python -m eval.audit --control` | `dfc7bc4` | 2m 40s | $0.00 |
 | `audit-minilm-banking77-qwen2.5-3b` | eval-audit | qwen2.5:3b | `python -m eval.audit banking77 --fine-tuned` | `dfc7bc4` (uncommitted changes) | 13m 14s | $0.00 |
+| `audit-weighted-ag_news-qwen2.5-3b` | eval-audit | qwen2.5:3b | `python -m eval.audit --weighted` | `7a88180` | 1m 26s | $0.00 |
+| `audit-weighted-banking77-qwen2.5-3b` | eval-audit | qwen2.5:3b | `python -m eval.audit --weighted` | `7a88180` | 1m 20s | $0.00 |
 | `bench-banking77-gold` | bench | gold | `python -m eval.bench --teacher gold` | `d0cfa4c` | 19m 27s | $0.00 |
 | `bench-web` | bench-web | qwen2.5:3b | `make bench-web` | `ad203af` | 0m 17s | $0.00 |
 | `calibration-ag_news-gold` | eval-calibration | gold | `python -m eval.calibration ag_news --logits eval/results/calibration-ag_news-gold/logits.npz` | `52dd15a` | 1m 33s | $0.00 |
@@ -57,7 +59,7 @@ directory under `eval/results/`.
 | `spike-onnx-export` | spike-onnx | n/a | `uv run python eval/spikes/onnx_export_spike.py --out eval/results/spike-onnx-export` | `94389b5` | 5m 10s | $0.00 |
 | `threads-ag_news-qwen2.5-3b` | eval-threads | qwen2.5:3b | `python -m eval.threads` | `5bacf0a` | 5m 49s | $0.00 |
 | `web-export` | site-assets | qwen2.5:3b | `python -m eval.web` | `010bd19` | 1m 04s | $0.00 |
-| **Total (40 runs)** | | | | | 14h 33m 41s | $0.00 |
+| **Total (42 runs)** | | | | | 14h 36m 27s | $0.00 |
 
 Dollars are the sum of the `usage` of each teacher call, priced in `anvil/teacher/pricing.py`; a run whose teacher is `gold` makes no calls and costs $0. Wall time is the invocation's `wall_seconds`; for the frontier runs that is the figure the frontier section below treats as the run's time, and the training + selection time it also lists is not added again. A run that resumed an earlier invocation counts only its own. Totals skip runs that did not record a field.
 <!-- END generated:ledger -->
@@ -687,10 +689,19 @@ Findings:
   over the teacher's labels alone and +0.059 over the 200 alone. With 50 it is worse than not
   auditing (-0.036), because a 77 by 77 matrix from 50 labels is mostly prior. Overriding the
   audited labels is the safer use below about 100.
-- **Then the teacher's labels hurt.** (c) held, but not in the way "add nothing" suggests: from
+- **Then, counted like gold, the teacher's labels hurt.** (c) held, but not in the way "add nothing" suggests: from
   345 [306, 389] audited labels on Banking77 and 106 [81, 221] on AG News, gold alone is ahead of
-  the correction, and at 400 and 800 the intervals exclude zero. Throwing 1,200 labels away is
-  better than training on them, corrected. Overriding falls behind earlier (258 and 67).
+  the correction, and at 400 and 800 the intervals exclude zero. Overriding falls behind earlier
+  (258 and 67).
+- **At a small weight they do not.** Those rows let an unaudited label count as much as an audited
+  one. `python -m eval.audit --weighted` chooses its weight with `C` on the audited labels; the
+  choice is mostly 0.03 to 0.1 from 200 labels on. The correction is then below gold alone at
+  no budget: on Banking77 it is ahead by +0.115 [+0.097, +0.134] at 200, +0.050 [+0.038, +0.062]
+  at 400 and +0.009 [+0.004, +0.013] at 800, and on AG News ahead at 50 and 100 and level from 200.
+  So the crossings above say when equal weight stops paying, not when to discard the labels.
+  This is a follow-up: its prediction was committed first, but after a look at three of the ten
+  audits on the test rows. The smallest weight offered, 0.03, is often the one chosen, so a
+  smaller one might do better.
 - **Why: the mistakes follow the input, not only the class.** The correction assumes a mistake
   depends on the true class alone. Knowing the teacher's true matrix helps on Banking77
   at 400 (0.020 above gold alone) but does not save it: at 800 it is 0.010 below gold alone, and
@@ -735,8 +746,8 @@ News, their exception, weak supervision still leads LoRA by about 1% at 20 per c
 adapters are ahead of it. My crossings, 18 (teacher alone) and 26 (correction) per class on AG
 News, fall in the same range, with another student, another noise source and another metric. On
 Banking77 they are 2.8 and 4.5 per class. Zhu et al. (2022, arXiv 2204.09371) report that noise-handling
-methods do not always help BERT on text classification and can hurt, which is what happens here past the
-window.
+methods do not always help BERT on text classification and can hurt, which is what happens here to the
+equal-weight correction past the window.
 
 <!-- BEGIN generated:audit -->
 | | Claim | Measured | Verdict |
@@ -829,6 +840,24 @@ Sensitivity of the correction, and every use at one fixed `C`. The distance is t
 | banking77 | 400 | true | +0.020 [+0.007, +0.033] | +0.078 [+0.061, +0.094] | +0.058 [+0.040, +0.075] |
 | banking77 | 800 | estimated | -0.035 [-0.045, -0.024] | -0.006 [-0.014, +0.002] | +0.028 [+0.017, +0.039] |
 | banking77 | 800 | true | -0.010 [-0.019, -0.001] | +0.028 [+0.018, +0.038] | +0.038 [+0.029, +0.048] |
+
+#### A teacher's label counting for less than an audited one
+
+- Raw output: `eval/results/audit-weighted-ag_news-qwen2.5-3b/`, `eval/results/audit-weighted-banking77-qwen2.5-3b/`; command `python -m eval.audit --weighted` at `7a88180`; wall 2m 46s; $0
+- Same audits and test rows as above. The weight of an unaudited label (1, 0.3, 0.1, 0.03) and `C` are chosen together on the audited labels. Prediction (400 and 800): not below gold alone: ag_news **held**, banking77 **held**
+
+| Dataset | Audited labels | Median weight | Gold alone | Weighted correction | Minus gold alone | Minus the unweighted correction |
+|---|---|---|---|---|---|---|
+| ag_news | 50 | 0.1 | 0.627 [0.597, 0.655] | 0.753 [0.724, 0.779] | +0.126 [+0.092, +0.158] | +0.024 [+0.006, +0.044] |
+| ag_news | 100 | 0.1 | 0.736 [0.713, 0.756] | 0.776 [0.752, 0.795] | +0.040 [+0.016, +0.064] | +0.038 [+0.020, +0.058] |
+| ag_news | 200 | 0.1 | 0.779 [0.759, 0.796] | 0.788 [0.769, 0.805] | +0.009 [-0.004, +0.022] | +0.029 [+0.013, +0.047] |
+| ag_news | 400 | 0.1 | 0.803 [0.787, 0.818] | 0.808 [0.790, 0.823] | +0.004 [-0.001, +0.010] | +0.026 [+0.014, +0.039] |
+| ag_news | 800 | 0.2 | 0.823 [0.807, 0.838] | 0.824 [0.807, 0.839] | +0.000 [-0.003, +0.004] | +0.013 [+0.006, +0.020] |
+| banking77 | 50 | 0.65 | 0.281 [0.267, 0.295] | 0.558 [0.529, 0.585] | +0.277 [+0.240, +0.310] | -0.003 [-0.018, +0.008] |
+| banking77 | 100 | 0.2 | 0.420 [0.401, 0.438] | 0.598 [0.582, 0.616] | +0.179 [+0.162, +0.197] | +0.008 [-0.002, +0.018] |
+| banking77 | 200 | 0.03 | 0.583 [0.567, 0.599] | 0.697 [0.677, 0.718] | +0.115 [+0.097, +0.134] | +0.055 [+0.039, +0.073] |
+| banking77 | 400 | 0.065 | 0.722 [0.708, 0.739] | 0.772 [0.758, 0.785] | +0.050 [+0.038, +0.062] | +0.066 [+0.055, +0.075] |
+| banking77 | 800 | 0.1 | 0.827 [0.815, 0.839] | 0.835 [0.823, 0.848] | +0.009 [+0.004, +0.013] | +0.043 [+0.034, +0.053] |
 
 #### banking77: one audit of 200 labels with a fine-tuned `all-MiniLM-L6-v2`
 
