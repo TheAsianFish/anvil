@@ -51,8 +51,8 @@ directory under `eval/results/`.
 | `shift-banking77-gold` | eval-shift | gold | `python -m eval.shift --teacher gold` | `773e679` | 10m 59s | $0.00 |
 | `spike-onnx-export` | spike-onnx | n/a | `uv run python eval/spikes/onnx_export_spike.py --out eval/results/spike-onnx-export` | `94389b5` | 5m 10s | $0.00 |
 | `threads-ag_news-qwen2.5-3b` | eval-threads | qwen2.5:3b | `python -m eval.threads` | `5bacf0a` | 5m 49s | $0.00 |
-| `web-export` | site-assets | qwen2.5:3b | `python -m eval.web` | `3a1fe5a` | 1m 04s | $0.00 |
-| **Total (35 runs)** | | | | | 14h 06m 59s | $0.00 |
+| `web-export` | site-assets | qwen2.5:3b | `python -m eval.web` | `010bd19` | 1m 04s | $0.00 |
+| **Total (35 runs)** | | | | | 14h 07m 00s | $0.00 |
 
 Dollars are the sum of the `usage` of each teacher call, priced in `anvil/teacher/pricing.py`; a run whose teacher is `gold` makes no calls and costs $0. Wall time is the invocation's `wall_seconds`; for the frontier runs that is the figure the frontier section below treats as the run's time, and the training + selection time it also lists is not added again. A run that resumed an earlier invocation counts only its own. Totals skip runs that did not record a field.
 <!-- END generated:ledger -->
@@ -687,16 +687,21 @@ the tokenizer from the graph.
   label wherever either side would answer, and under 1% differences in labels and in
   answer-or-escalate decisions. I set those bars after seeing the failure. The second is the
   rule the export gate already used for int8 against fp32.
-- **int8 costs coverage, not correctness.** With the thresholds chosen on fp32, the shipped file
-  answers 38.3% of Banking77's held-out inputs under the teacher's labels where fp32 answered
-  44.8%, and keeps 0.946 kappa with the teacher on them. Its confidences come out lower, so it
-  escalates more. Recalibrating on int8 would probably win some of that back; I have not tried.
+- **int8 costs the teacher's student coverage.** With the thresholds chosen on fp32, the shipped
+  file answers 38.3% of Banking77's held-out inputs under the teacher's labels where fp32
+  answered 44.8%, and keeps 0.946 kappa with the teacher on them. Its confidences come out
+  lower, so it escalates more. Recalibrating on int8 would probably win some of that back; I
+  have not tried.
+- **It costs the human-label heads some accuracy too.** On the test splits int8 turns more right
+  answers wrong than wrong ones right: 54 against 25 on Banking77 (kappa 0.889 to 0.880) and 123
+  against 84 on AG News (0.831 to 0.825). For the heads trained on the teacher's labels the two
+  counts are closer (54 against 44, and 102 against 85).
 - Latency covers the tokenizer, the graph and the distilled head after 20 warm-up runs; Python's
   row leaves the head out, which is a small matrix product. It is headless Chromium on a server
   CPU, so a visitor's number will differ, which is why the page shows theirs.
 
 <!-- BEGIN generated:web -->
-- Raw output: `eval/results/web-export/` (`python -m eval.web` at `3a1fe5a`, Intel(R) Xeon(R) 6975P-C, onnxruntime 1.31.0)
+- Raw output: `eval/results/web-export/` (`python -m eval.web` at `010bd19`, Intel(R) Xeon(R) 6975P-C, onnxruntime 1.31.0)
 - Shipped encoder: `site/public/model/encoder.int8.onnx`, 23.3 MB, SHA-256 `2eb83ac26ee3`
 - Raw output: `eval/results/bench-web/` (`make bench-web` at `9b73a1f`, Intel(R) Xeon(R) 6975P-C, onnxruntime-web 1.31.1, Chromium 161.0.8219.4 (headless), one thread)
 - Built site: 42.0 MB; 0.5 s from the last byte downloaded to a warm session
@@ -713,20 +718,20 @@ The same inputs in the browser and in Python, both heads (held-out inputs, edge 
 | Largest confidence gap: browser / control | 0.091 / 0.112 | 0.090 / 0.087 |
 | Same nearest example, browser against Python | 495 of 497 | 514 of 516 |
 | Latency in the browser, p50 / p95 | 21.3 / 35.0 ms | 6.5 / 14.5 ms |
-| Latency in Python, p50 / p95 | 3.7 / 6.0 ms | 1.3 / 2.6 ms |
+| Latency in Python, p50 / p95 | 3.7 / 6.0 ms | 1.4 / 2.7 ms |
 
 What the shipped int8 file scores in Python, one input at a time as the page sends them, with the `exact` 0.9 thresholds that were chosen on fp32:
 
-| Dataset | Trained on | Inputs | Answers | Kappa with gold | Kappa with teacher | Kappa with teacher when it answers | Agrees with fp32: all / answered |
-|---|---|---|---|---|---|---|---|
-| ag_news | `qwen2.5:3b` | heldout (477) | 75.7% | 0.694 | 0.823 | 0.933 | 95.8% / 100.0% |
-| ag_news | `qwen2.5:3b` | test (7600) | 76.7% | 0.664 | - | - | 97.1% / 100.0% |
-| ag_news | `gold` | heldout (477) | 84.3% | 0.840 | - | - | 96.9% / 100.0% |
-| ag_news | `gold` | test (7600) | 81.1% | 0.825 | - | - | 97.0% / 100.0% |
-| banking77 | `qwen2.5:3b` | heldout (496) | 38.3% | 0.540 | 0.695 | 0.946 | 93.3% / 100.0% |
-| banking77 | `qwen2.5:3b` | test (3079) | 41.6% | 0.594 | - | - | 94.3% / 100.0% |
-| banking77 | `gold` | heldout (496) | 91.9% | 0.881 | - | - | 96.8% / 99.6% |
-| banking77 | `gold` | test (3079) | 91.8% | 0.880 | - | - | 96.4% / 98.7% |
+| Dataset | Trained on | Inputs | Answers | Kappa with gold | Kappa with teacher | Kappa with teacher when it answers | Agrees with fp32: all / answered | Right only in fp32 / only in int8 |
+|---|---|---|---|---|---|---|---|---|
+| ag_news | `qwen2.5:3b` | heldout (477) | 75.7% | 0.694 | 0.823 | 0.933 | 95.8% / 100.0% | 3 / 15 |
+| ag_news | `qwen2.5:3b` | test (7600) | 76.7% | 0.664 | - | - | 97.1% / 100.0% | 102 / 85 |
+| ag_news | `gold` | heldout (477) | 84.3% | 0.840 | - | - | 96.9% / 100.0% | 9 / 5 |
+| ag_news | `gold` | test (7600) | 81.1% | 0.825 | - | - | 97.0% / 100.0% | 123 / 84 |
+| banking77 | `qwen2.5:3b` | heldout (496) | 38.3% | 0.540 | 0.695 | 0.946 | 93.3% / 100.0% | 14 / 2 |
+| banking77 | `qwen2.5:3b` | test (3079) | 41.6% | 0.594 | - | - | 94.3% / 100.0% | 54 / 44 |
+| banking77 | `gold` | heldout (496) | 91.9% | 0.881 | - | - | 96.8% / 99.6% | 6 / 5 |
+| banking77 | `gold` | test (3079) | 91.8% | 0.880 | - | - | 96.4% / 98.7% | 54 / 25 |
 
 The nearest pool example carries the teacher's own label for the input: 83.0% on ag_news, 65.7% on banking77.
 <!-- END generated:web -->

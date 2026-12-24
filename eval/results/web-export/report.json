@@ -55,6 +55,8 @@
               "accuracy": 0.7693920335429769,
               "kappa_answered": 0.7654443897173636
             },
+            "right_only_in_fp32": 3,
+            "right_only_in_int8": 15,
             "agrees_with_fp32": 0.9580712788259959,
             "agrees_with_fp32_answered": 1.0,
             "vs_teacher": {
@@ -71,6 +73,8 @@
               "accuracy": 0.7478947368421053,
               "kappa_answered": 0.7489118412820719
             },
+            "right_only_in_fp32": 102,
+            "right_only_in_int8": 85,
             "agrees_with_fp32": 0.9709210526315789,
             "agrees_with_fp32_answered": 1.0
           }
@@ -85,6 +89,8 @@
               "accuracy": 0.8805031446540881,
               "kappa_answered": 0.9163455055478329
             },
+            "right_only_in_fp32": 9,
+            "right_only_in_int8": 5,
             "agrees_with_fp32": 0.9685534591194969,
             "agrees_with_fp32_answered": 1.0,
             "vs_teacher": {
@@ -101,6 +107,8 @@
               "accuracy": 0.868421052631579,
               "kappa_answered": 0.9097526431935706
             },
+            "right_only_in_fp32": 123,
+            "right_only_in_int8": 84,
             "agrees_with_fp32": 0.9701315789473685,
             "agrees_with_fp32_answered": 0.9998377939983779
           }
@@ -116,8 +124,8 @@
         "engine": "onnxruntime (CPython), int8, one input at a time, tokenizer and graph",
         "threads": 1,
         "n": 477,
-        "p50_ms": 3.7362670000220533,
-        "p95_ms": 6.049654000071314
+        "p50_ms": 3.731859999788867,
+        "p95_ms": 6.025378599861141
       },
       "python_without_graph_fusions": {
         "answers": 994,
@@ -145,6 +153,8 @@
               "accuracy": 0.5463709677419355,
               "kappa_answered": 0.7737967004932252
             },
+            "right_only_in_fp32": 14,
+            "right_only_in_int8": 2,
             "agrees_with_fp32": 0.9334677419354839,
             "agrees_with_fp32_answered": 1.0,
             "vs_teacher": {
@@ -161,6 +171,8 @@
               "accuracy": 0.5992205261448522,
               "kappa_answered": 0.7871567771699166
             },
+            "right_only_in_fp32": 54,
+            "right_only_in_int8": 44,
             "agrees_with_fp32": 0.943163364728808,
             "agrees_with_fp32_answered": 1.0
           }
@@ -175,6 +187,8 @@
               "accuracy": 0.8830645161290323,
               "kappa_answered": 0.9220009969797379
             },
+            "right_only_in_fp32": 6,
+            "right_only_in_int8": 5,
             "agrees_with_fp32": 0.967741935483871,
             "agrees_with_fp32_answered": 0.9956140350877193,
             "vs_teacher": {
@@ -191,6 +205,8 @@
               "accuracy": 0.8811302370899643,
               "kappa_answered": 0.9229689623272338
             },
+            "right_only_in_fp32": 54,
+            "right_only_in_int8": 25,
             "agrees_with_fp32": 0.9636245534264372,
             "agrees_with_fp32_answered": 0.9872701555869873
           }
@@ -206,8 +222,8 @@
         "engine": "onnxruntime (CPython), int8, one input at a time, tokenizer and graph",
         "threads": 1,
         "n": 496,
-        "p50_ms": 1.3340609999659137,
-        "p95_ms": 2.6100054999460554
+        "p50_ms": 1.362983000035456,
+        "p95_ms": 2.675766250263223
       },
       "python_without_graph_fusions": {
         "answers": 1032,

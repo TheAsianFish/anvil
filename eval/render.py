@@ -2493,8 +2493,9 @@ def render_web(export: tuple[Report, Report] | None, bench: tuple[Report, Report
         " with the `exact` 0.9 thresholds that were chosen on fp32:",
         "",
         "| Dataset | Trained on | Inputs | Answers | Kappa with gold | Kappa with teacher"
-        " | Kappa with teacher when it answers | Agrees with fp32: all / answered |",
-        "|---" * 8 + "|",
+        " | Kappa with teacher when it answers | Agrees with fp32: all / answered"
+        " | Right only in fp32 / only in int8 |",
+        "|---" * 9 + "|",
     ]
     for name, data in report["datasets"].items():
         for head, scores in data["heads"].items():
@@ -2506,7 +2507,8 @@ def render_web(export: tuple[Report, Report] | None, bench: tuple[Report, Report
                     f" | {_f(s['vs_gold']['kappa'])}"
                     f" | {_f(teacher['kappa']) if teacher else '-'}"
                     f" | {_f(teacher['kappa_answered']) if teacher else '-'}"
-                    f" | {_pct(s['agrees_with_fp32'])} / {_pct(s['agrees_with_fp32_answered'])} |"
+                    f" | {_pct(s['agrees_with_fp32'])} / {_pct(s['agrees_with_fp32_answered'])}"
+                    f" | {s['right_only_in_fp32']} / {s['right_only_in_int8']} |"
                 )
     near = ", ".join(
         f"{_pct(d['neighbour']['teacher_label_is_the_inputs_own'])} on {name}"
