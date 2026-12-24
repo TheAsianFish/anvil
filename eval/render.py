@@ -2380,6 +2380,146 @@ def render_threads(runs: list[tuple[str, Report, Report]]) -> str:
     return "\n".join(out)
 
 
+_WEB_HEADS = {"distilled": "`qwen2.5:3b`", "gold": "`gold`"}
+
+
+def load_run(results_dir: Path, name: str) -> tuple[Report, Report] | None:
+    folder = results_dir / name
+    if not (folder / "report.json").exists():
+        return None
+    return (
+        json.loads((folder / "report.json").read_text(encoding="utf-8")),
+        json.loads((folder / "meta.json").read_text(encoding="utf-8")),
+    )
+
+
+def render_web(export: tuple[Report, Report] | None, bench: tuple[Report, Report] | None) -> str:
+    """The browser demo: the student in Chromium beside the same file in Python
+    (`eval.web`, `make bench-web`)."""
+    if export is None:
+        return "No browser bundle yet: `make site-assets`.\n"
+    report, meta = export
+    encoder = report["bundle"]["files"]["encoder.int8.onnx"]
+    out = [
+        f"- Raw output: `eval/results/web-export/` (`{meta.get('command', '?')}` at"
+        f" {_commit(meta)}, {meta.get('cpu_model')}, onnxruntime"
+        f" {(meta.get('versions') or {}).get('onnxruntime', '?')})",
+        f"- Shipped encoder: `site/public/model/encoder.int8.onnx`,"
+        f" {encoder['bytes'] / 1e6:.1f} MB, SHA-256 `{encoder['sha256'][:12]}`",
+    ]
+    if bench is None:
+        out += ["", "Not run in a browser yet: `make bench-web`."]
+    else:
+        b, m = bench
+        versions = m.get("versions") or {}
+        out += [
+            f"- Raw output: `eval/results/bench-web/` (`{m.get('command', '?')}` at {_commit(m)},"
+            f" {m.get('cpu_model')}, onnxruntime-web {versions.get('onnxruntime-web', '?')},"
+            f" {b['browser']}, one thread)",
+            f"- Built site: {b['site_bytes'] / 1e6:.1f} MB; {b['start_ms'] / 1000:.1f} s from the"
+            " last byte downloaded to a warm session",
+            "",
+            "The same inputs in the browser and in Python, both heads (held-out inputs, edge cases"
+            " and examples). The third row is the control: Python against itself, same file and"
+            " CPU, with ONNX Runtime's extended graph fusions off:",
+            "",
+            "| | " + " | ".join(b["datasets"]) + " |",
+            "|---" * (1 + len(b["datasets"])) + "|",
+        ]
+        rows = list(b["datasets"].items())
+        control = [
+            report["datasets"][name]["python_without_graph_fusions"] for name in b["datasets"]
+        ]
+
+        def line(title: str, cells: list[str]) -> str:
+            return f"| {title} | " + " | ".join(cells) + " |"
+
+        def match(wrong: int, total: int) -> str:
+            return f"{total - wrong} of {total}"
+
+        out += [
+            line(
+                "Inputs with the same token ids",
+                [match(len(r["tokenMismatches"]), r["fixtures"]) for _, r in rows],
+            ),
+            line(
+                "Same label, browser against Python",
+                [match(len(r["labelMismatches"]), 2 * r["fixtures"]) for _, r in rows],
+            ),
+            line(
+                "Same label, Python against Python without graph fusions",
+                [match(c["label_mismatches"], c["answers"]) for c in control],
+            ),
+            line(
+                "Label differs where either side would answer: browser / control",
+                [
+                    f"{r['labelMismatchesAnswered']} / {c['label_mismatches_answered']}"
+                    for (_, r), c in zip(rows, control, strict=True)
+                ],
+            ),
+            line(
+                "Answer-or-escalate differs: browser / control",
+                [
+                    f"{len(r['decisionMismatches'])} / {c['decision_mismatches']}"
+                    for (_, r), c in zip(rows, control, strict=True)
+                ],
+            ),
+            line(
+                "Largest confidence gap: browser / control",
+                [
+                    f"{r['maxConfidenceGap']:.3f} / {c['max_confidence_gap']:.3f}"
+                    for (_, r), c in zip(rows, control, strict=True)
+                ],
+            ),
+            line(
+                "Same nearest example, browser against Python",
+                [match(r["neighbourMismatches"], r["fixtures"]) for _, r in rows],
+            ),
+            line(
+                "Latency in the browser, p50 / p95",
+                [f"{r['p50']:.1f} / {r['p95']:.1f} ms" for _, r in rows],
+            ),
+            line(
+                "Latency in Python, p50 / p95",
+                [
+                    "{p50_ms:.1f} / {p95_ms:.1f} ms".format(**report["datasets"][name]["native"])
+                    for name, _ in rows
+                ],
+            ),
+        ]
+    out += [
+        "",
+        "What the shipped int8 file scores in Python, one input at a time as the page sends them,"
+        " with the `exact` 0.9 thresholds that were chosen on fp32:",
+        "",
+        "| Dataset | Trained on | Inputs | Answers | Kappa with gold | Kappa with teacher"
+        " | Kappa with teacher when it answers | Agrees with fp32: all / answered |",
+        "|---" * 8 + "|",
+    ]
+    for name, data in report["datasets"].items():
+        for head, scores in data["heads"].items():
+            for split in ("heldout", "test"):
+                s = scores[split]
+                teacher = s.get("vs_teacher") if head == "distilled" else None
+                out.append(
+                    f"| {name} | {_WEB_HEADS[head]} | {split} ({s['n']}) | {_pct(s['coverage'])}"
+                    f" | {_f(s['vs_gold']['kappa'])}"
+                    f" | {_f(teacher['kappa']) if teacher else '-'}"
+                    f" | {_f(teacher['kappa_answered']) if teacher else '-'}"
+                    f" | {_pct(s['agrees_with_fp32'])} / {_pct(s['agrees_with_fp32_answered'])} |"
+                )
+    near = ", ".join(
+        f"{_pct(d['neighbour']['teacher_label_is_the_inputs_own'])} on {name}"
+        for name, d in report["datasets"].items()
+    )
+    out += [
+        "",
+        f"The nearest pool example carries the teacher's own label for the input: {near}.",
+        "",
+    ]
+    return "\n".join(out)
+
+
 def _first(*values: object) -> object:
     return next((v for v in values if v is not None), None)
 
@@ -2478,11 +2618,14 @@ def blocks_for(results_dir: Path) -> dict[str, str]:
             else "No coverage simulation yet: `make eval-coverage`.\n"
         ),
         "export": render_export(load_runs(results_dir, prefix="export-")),
-        "bench": render_bench(load_runs(results_dir, prefix="bench-")),
+        "bench": render_bench(
+            [run for run in load_runs(results_dir, prefix="bench-") if run[0] != "bench-web"]
+        ),
         "generate": render_generate(load_runs(results_dir, prefix="generate-")),
         "shift": render_shift(load_runs(results_dir, prefix="shift-")),
         "probe": render_probe(load_runs(results_dir, prefix="probe-")),
         "pooling": render_pooling(load_runs(results_dir, prefix="pooling-")),
+        "web": render_web(load_run(results_dir, "web-export"), load_run(results_dir, "bench-web")),
         "threads": render_threads(load_runs(results_dir, prefix="threads-")),
     }
 

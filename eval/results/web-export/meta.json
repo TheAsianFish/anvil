@@ -1,6 +1,6 @@
 {
   "command": "python -m eval.web",
-  "git_sha": "54253bcb4ad2857692da013ab6670a7efcb53e08",
+  "git_sha": "9d110a0e52d8fa802cd3583ad64f073f93c8633d",
   "git_dirty": true,
   "anvil": "0.1.0",
   "python": "3.12.16",
@@ -17,7 +17,7 @@
   },
   "teacher_model": "qwen2.5:3b",
   "n_resamples": 1000,
-  "wall_seconds": 61.5,
+  "wall_seconds": 64.2,
   "spent_usd": 0.0,
-  "finished_at": "2026-12-24T11:42:20Z"
+  "finished_at": "2026-12-24T11:57:08Z"
 }

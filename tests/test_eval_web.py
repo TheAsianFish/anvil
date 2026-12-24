@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +15,7 @@ from anvil.errors import ConfigError
 from anvil.students.frozen import LinearHead
 from eval import web
 from eval.classify import RESULTS_DIR
+from eval.render import render_web
 
 Fixture = dict[str, object]
 
@@ -100,6 +102,21 @@ def test_an_example_shows_what_it_promises(
     row: web.Report = {"distilled": {"label": label, "answers": answers},
                        "gold": {"label": gold_head, "answers": True}}  # fmt: skip
     assert web.shows(kind, row, teacher, gold) is expected
+
+
+def test_compare_answers_counts_the_flips_that_reach_a_caller() -> None:
+    def row(label: int, confidence: float, answers: bool) -> web.Answered:
+        head = {"label": label, "confidence": confidence, "answers": answers}
+        return web.Answered("i", "heldout", "t", {"distilled": head, "gold": head})
+
+    a = [row(0, 0.9, True), row(0, 0.4, False), row(0, 0.8, True)]
+    b = [row(0, 0.9, True), row(1, 0.45, False), row(1, 0.6, False)]
+    got = web.compare_answers(a, b)
+    assert got["answers"] == 6
+    assert got["label_mismatches"] == 4
+    assert got["label_mismatches_answered"] == 2
+    assert got["decision_mismatches"] == 2
+    assert got["max_confidence_gap"] == pytest.approx(0.2)
 
 
 def test_an_encoder_is_needed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -190,3 +207,33 @@ def test_examples_record_what_the_fixtures_say() -> None:
             assert e["text"] == row["text"]
             assert e["recorded"] == {k: row[k] for k in ("neighbour", "distilled", "gold")}
             assert web.shows(e["kind"], row, e["teacher"], e["goldLabel"])
+
+
+def test_the_page_names_only_results_that_exist() -> None:
+    html = (web.SITE / "index.html").read_text(encoding="utf-8")
+    sources = re.findall(r'data-figure="([^"]+)"', html)
+    assert len(sources) > 30
+    for source in sources:
+        file, _, path = source.partition("#")
+        value: object = _json(RESULTS_DIR / file)
+        for key in re.split(r"(?<!\\)\.", path):
+            assert isinstance(value, dict), source
+            value = value[key.replace("\\.", ".")]
+        assert isinstance(value, int | float), source
+
+
+def test_render_web_reports_flips_and_latency() -> None:
+    export = _json(web.OUT / "report.json")
+    row = {
+        "fixtures": 497, "tokenMismatches": [], "labelMismatches": [{}, {}],
+        "labelMismatchesAnswered": 0, "decisionMismatches": [{}], "neighbourMismatches": 3,
+        "maxConfidenceGap": 0.1, "timed": 477, "p50": 21.44, "p95": 35.2,
+    }  # fmt: skip
+    bench = {"browser": "Chromium 1", "site_bytes": 42_000_000, "start_ms": 900.0,
+             "datasets": {"ag_news": row, "banking77": row}}  # fmt: skip
+    text = render_web((export, {}), (bench, {"cpu_model": "CPU X"}))
+    assert "992 of 994" in text
+    assert "21.4 / 35.2 ms" in text
+    assert "CPU X" in text
+    assert "make bench-web" in render_web((export, {}), None)
+    assert "make site-assets" in render_web(None, None)

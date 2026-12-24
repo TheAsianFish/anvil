@@ -1,5 +1,5 @@
 .PHONY: help sync check fmt lint typecheck test test-live record demo wheel-check docker spike-onnx \
-	eval-classify eval-extract eval-extract-cascade eval-generate eval-select eval-frontier eval-calibration eval-export eval-noise eval-flag eval-shift eval-coverage eval-probe eval-threads bench site-assets \
+	eval-classify eval-extract eval-extract-cascade eval-generate eval-select eval-frontier eval-calibration eval-export eval-noise eval-flag eval-shift eval-coverage eval-probe eval-threads bench site-assets site site-check bench-web \
 	results clean
 
 UV ?= uv
@@ -104,6 +104,20 @@ eval-threads: ## M14 do two same-seed trainings end at the same weights? 4 threa
 
 site-assets: ## M15 the model bundle, fixtures and examples the browser demo loads (about a minute), then RESULTS.md
 	$(RUN) --group eval python -m eval.web
+	$(RUN) python -m eval.render
+
+site/node_modules: site/package-lock.json
+	cd site && npm ci
+	touch $@
+
+site: site/node_modules ## M15 build the browser demo into site/dist (Node 22.12+)
+	cd site && npm run build
+
+site-check: site ## M15 the built site in real Chromium: parity with Python, the page, its numbers, size and SHA-256 (about 30 s)
+	cd site && npx playwright install chromium && npm test
+
+bench-web: site ## M15 fixture parity and wasm latency in Chromium, then RESULTS.md
+	cd site && npx playwright install chromium && npm run bench
 	$(RUN) python -m eval.render
 
 bench: ## M5 latency, throughput and $ per 1k: PyTorch vs ONNX vs the HTTP server (after eval-export)

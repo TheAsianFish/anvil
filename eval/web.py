@@ -36,6 +36,8 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
+import onnxruntime as ort
+from tokenizers import Tokenizer
 
 from anvil import log
 from anvil.calibrate import THRESHOLD_TOLERANCE, softmax
@@ -291,6 +293,54 @@ def open_encoder(max_length: int) -> OnnxEncoder:
     return OnnxEncoder(MODEL_DIR, MODEL_DIR / ENCODER_FILE, meta, max_length, threads=1)
 
 
+def token_ids(texts: Sequence[str], max_length: int) -> list[list[int]]:
+    tokenizer = Tokenizer.from_file(str(MODEL_DIR / TOKENIZER_FILE))
+    tokenizer.no_padding()
+    tokenizer.enable_truncation(max_length)
+    return [list(tokenizer.encode(text).ids) for text in texts]
+
+
+def embed_unfused(texts: Sequence[str], max_length: int) -> FloatArray:
+    """The same file and CPU without ONNX Runtime's extended graph fusions (what the server and
+    the fixtures use has them). Mathematically the same graph, so what changes is rounding."""
+    options = ort.SessionOptions()
+    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+    options.intra_op_num_threads = 1
+    session = ort.InferenceSession(
+        str(MODEL_DIR / ENCODER_FILE), options, providers=["CPUExecutionProvider"]
+    )
+    out = []
+    for row in token_ids(texts, max_length):
+        ids = np.array([row], dtype=np.int64)
+        feed = {"input_ids": ids, "attention_mask": np.ones_like(ids)}
+        out.append(np.asarray(session.run(None, feed)[0], dtype=np.float32))
+    return np.concatenate(out)
+
+
+def compare_answers(a: Sequence[Answered], b: Sequence[Answered]) -> Report:
+    """How often two runs of the same inputs give another label, over both heads: the counts the
+    browser test takes against the fixtures, so the two can be set side by side."""
+    labels = decisions = answered = 0
+    gap = 0.0
+    for left, right in zip(a, b, strict=True):
+        for name in HEADS:
+            one, two = left.row[name], right.row[name]
+            assert isinstance(one, dict)
+            assert isinstance(two, dict)
+            if one["label"] != two["label"]:
+                labels += 1
+                answered += bool(one["answers"] or two["answers"])
+            decisions += one["answers"] != two["answers"]
+            gap = max(gap, abs(one["confidence"] - two["confidence"]))
+    return {
+        "answers": len(HEADS) * len(a),
+        "label_mismatches": labels,
+        "label_mismatches_answered": answered,
+        "decision_mismatches": decisions,
+        "max_confidence_gap": gap,
+    }
+
+
 @dataclass(frozen=True)
 class Answered:
     """What Python answers for one text: the fixture row the browser must reproduce."""
@@ -455,11 +505,21 @@ def build_dataset(name: str, pool: Pool) -> tuple[Report, list[Report]]:
     off_topic = fixture_rows(
         "example", other, other, embed_one_by_one(encoder, other)[0], heads, stored
     )
+    recorded_rows = [*heldout, *edges, *off_topic]
+    all_texts = [a.text for a in recorded_rows]
+    unfused = fixture_rows(
+        "again",
+        [a.id for a in recorded_rows],
+        all_texts,
+        embed_unfused(all_texts, length),
+        heads,
+        stored,
+    )
     write_json(
         MODEL_DIR / f"{name}.fixtures.json",
         [
-            {"id": a.id, "kind": a.kind, "text": a.text, **a.row}
-            for a in (*heldout, *edges, *off_topic)
+            {"id": a.id, "kind": a.kind, "text": a.text, "tokens": ids_, **a.row}
+            for a, ids_ in zip(recorded_rows, token_ids(all_texts, length), strict=True)
         ],
     )
     truth = {i: (code[t], code[g]) for i, t, g in zip(ids, teacher, gold, strict=True)}
@@ -495,6 +555,7 @@ def build_dataset(name: str, pool: Pool) -> tuple[Report, list[Report]]:
             "p50_ms": float(np.percentile(millis, 50)),
             "p95_ms": float(np.percentile(millis, 95)),
         },
+        "python_without_graph_fusions": compare_answers(recorded_rows, unfused),
         "fixtures": {"heldout": len(heldout), "edge": len(edges), "example": len(off_topic)},
     }
     scores = report["heads"]
