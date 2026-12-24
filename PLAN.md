@@ -1037,6 +1037,15 @@ them is committed, and each milestone re-measures what it relies on).
   control's correction is not below gold alone (its interval is not entirely under zero) and is
   above the real labels' (interval above zero). If it fails, the input-dependence explanation is
   withdrawn.
+  Second follow-up, added in review, with its prediction committed before it ran. Everything
+  above lets a teacher's label count as much as an audited one, so "the teacher's labels hurt"
+  could be a statement about that weight. An exploratory look (3 audits, 400 and 800 labels,
+  scored on the test rows, not committed) had the correction ahead of gold alone on Banking77
+  once unaudited labels counted 0.1. `python -m eval.audit --weighted` measures it properly: all
+  ten audits and five budgets, the weight (1, 0.3, 0.1 or 0.03) and `C` chosen together on the
+  audited labels alone. Prediction, for both datasets at 400 and 800: the weighted correction is
+  not below gold alone (its interval is not entirely under zero). It is not a blind prediction,
+  because three of the ten audits had been seen.
   Outcome (M16 built). (a), (b) and (c) held, (d) failed. (a) 2,000 teacher labels are worth 215
   [195, 237] gold labels on Banking77 (254 with `C` fixed). (b) Correction with 200 audited
   labels gains +0.045 over the teacher's labels and +0.059 over the 200 alone. (c) From 400 on the

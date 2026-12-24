@@ -89,6 +89,19 @@ def test_objective_gradient_matches_finite_differences() -> None:
         assert grad[i] == pytest.approx((up - down) / (2 * step), abs=2e-3)
 
 
+def test_a_weight_counts_a_row_that_many_times() -> None:
+    rng = np.random.default_rng(1)
+    x = rng.normal(size=(6, 3)).astype(np.float32)
+    like = rng.dirichlet(np.ones(4), size=6).astype(np.float32)
+    params = rng.normal(size=16)
+    times = np.array([1, 3, 1, 2, 1, 1])
+    loss, grad = audit.objective(params, x, like, 0.5, times.astype(np.float32))
+    again = np.repeat(np.arange(6), times)
+    expected_loss, expected_grad = audit.objective(params, x[again], like[again], 0.5)
+    assert loss == pytest.approx(expected_loss, abs=1e-6)
+    np.testing.assert_allclose(grad, expected_grad, atol=1e-6)
+
+
 # ------------------------------------------------------------------------------------ head
 
 
@@ -419,6 +432,44 @@ def test_control_deals_the_same_confusions_to_other_inputs(
         )
     table = render_audit(load_runs(tiny_run, prefix="audit-"))
     assert table.count("| ag_news | 40 |") == 2
+
+
+def test_useless_teacher_labels_are_weighted_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Class 0 has two halves and the teacher is wrong on all of one of them, so its mistakes
+    follow the input: counting its labels less must win on the audited rows."""
+    monkeypatch.setattr(audit, "C_GRID", (1.0, 10.0))
+    rng = np.random.default_rng(0)
+    y = rng.integers(0, 2, 600)
+    half = (y == 0) & (rng.random(600) < 0.5)
+    x = np.zeros((600, 4), dtype=np.float32)
+    x[np.arange(600), np.where(half, 2, y)] = 2.0
+    x += rng.normal(0, 0.3, x.shape).astype(np.float32)
+    data = audit.Inputs(x, y, np.where(half, 1, y), x, np.eye(2, dtype=np.float32)[y], 2)
+    cell = audit.run_weighted_cell(data, 60, 201)
+    assert float(cell["weight"].item()) < 1
+    assert np.mean(cell["correct_weighted"] == y) > 0.95
+    rows = _codes(4, 7, 9)
+    np.testing.assert_allclose(audit.row_weights(rows, _codes(7, 1), 0.1), [0.1, 1, 0.1])
+
+
+def test_weighted_run_is_paired_with_the_main_one(tiny_run: Path) -> None:
+    assert audit.main(["ag_news", "--weighted", "--workers", "1"]) == 2  # needs the main run
+    assert audit.main(["ag_news", "--workers", "1"]) == 0
+    assert audit.main(["ag_news", "--weighted", "--workers", "1"]) == 0
+    main = json.loads((tiny_run / "audit-ag_news-qwen2.5-3b" / "report.json").read_text())
+    folder = tiny_run / "audit-weighted-ag_news-qwen2.5-3b"
+    report = json.loads((folder / "report.json").read_text())
+    cells = {(c["use"], c["k"]): c for c in main["analysis"]["cells"]}
+    assert [r["k"] for r in report["rows"]] == [10, 20, 40]
+    for row in report["rows"]:
+        assert row["gold_alone"] == cells["gold", row["k"]]["kappa"]
+        gap = row["weighted_minus_gold_alone"]["estimate"]
+        ours = row["weighted_minus_correct"]["estimate"]
+        theirs = cells["correct", row["k"]]["minus_gold_alone"]["estimate"]
+        assert gap - ours == pytest.approx(theirs)
+        assert set(row["chosen_weights"]) <= set(audit.WEIGHTS)
+    table = render_audit(load_runs(tiny_run, prefix="audit-"))
+    assert "counting for less" in table
 
 
 def test_audit_needs_the_committed_heads(tiny_run: Path) -> None:

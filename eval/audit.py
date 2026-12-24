@@ -37,7 +37,9 @@ Raw output: `eval/results/audit-<dataset>-qwen2.5-3b/` (`report.json`, `meta.jso
 `answers.npz` with every student's answer on every test row; `--answers <file>` re-runs the
 analysis from it without a model). `--control` was added after that run, to explain it: the same
 audits and correction, with the teacher's confusions dealt to random inputs of each class (its
-prediction is in PLAN.md, committed before it ran). `--fine-tuned` repeats one
+prediction is in PLAN.md, committed before it ran). `--weighted` was added in review: the main
+run counts a teacher's label as much as an audited one, and this one lets the audited labels
+choose how much less it counts. `--fine-tuned` repeats one
 draw at k = 200 on Banking77 with the fine-tuned MiniLM of `make eval-noise`.
 """
 
@@ -116,6 +118,9 @@ D_BELOW = 100.0
 CONTROL_KS = (200, 400, 800)
 CONTROL = {"correct": "control_correct", "correct_true_matrix": "control_true_matrix"}
 
+WEIGHTS = (1.0, 0.3, 0.1, 0.03)
+"""What an unaudited label may count for beside an audited one, in `--weighted`."""
+
 FINE_TUNED_K = 200
 FINE_TUNED = ("teacher", "gold", "override", "correct")
 
@@ -168,12 +173,18 @@ def likelihood(
 
 
 def objective(
-    params: FloatArray64, x: FloatArray, like: FloatArray, c: float
+    params: FloatArray64,
+    x: FloatArray,
+    like: FloatArray,
+    c: float,
+    weight: FloatArray | None = None,
 ) -> tuple[float, FloatArray64]:
     """mean_i -log sum_g p(g | x_i) like[i, g] + |W|^2 / (2 c n) and its gradient, for
     `params` = [W; b] of shape (dim + 1, classes), flat. With one-hot `like` it is
-    scikit-learn's multinomial logistic regression at the same `C`."""
-    n, dim = x.shape
+    scikit-learn's multinomial logistic regression at the same `C`; `weight` (one per row) is
+    its `sample_weight`, and n is then the weights' sum."""
+    dim = x.shape[1]
+    n = len(x) if weight is None else float(weight.sum())
     v = params.astype(np.float32).reshape(dim + 1, like.shape[1])
     w, b = v[:dim], v[dim]
     z = x @ w + b
@@ -183,13 +194,19 @@ def objective(
     joint = p * like
     seen = np.maximum(joint.sum(axis=1, keepdims=True), np.finfo(np.float32).tiny)
     residual = (p - joint / seen) / n
+    each = -np.log(seen[:, 0], dtype=np.float64)
+    if weight is None:
+        fit = float(each.mean())
+    else:
+        residual *= weight[:, None]
+        fit = float(each @ weight) / n
     grad = np.vstack([x.T @ residual + w / (c * n), residual.sum(axis=0)])
-    loss = -np.log(seen, dtype=np.float64).mean() + float((w * w).sum()) / (2 * c * n)
+    loss = fit + float((w * w).sum()) / (2 * c * n)
     return float(loss), grad.ravel().astype(np.float64)
 
 
 def fit_path(
-    x: FloatArray, like: FloatArray64, grid: Sequence[float]
+    x: FloatArray, like: FloatArray64, grid: Sequence[float], row_weight: FloatArray | None = None
 ) -> list[tuple[FloatArray, FloatArray]]:
     """(weight, bias) at every `C` of the ascending `grid`, each started from the one before
     and the first from zero. A class no label is evidence for gets a bias of minus infinity,
@@ -212,7 +229,7 @@ def fit_path(
             params = minimize(
                 objective,
                 params,
-                args=(x, evidence, c),
+                args=(x, evidence, c, row_weight),
                 jac=True,
                 method="L-BFGS-B",
                 options={"gtol": GTOL, "ftol": 1e-12, "maxiter": MAX_ITER},
@@ -368,12 +385,41 @@ def run_control_cell(data: Inputs, k: int, seed: int) -> dict[str, npt.NDArray[n
     return out
 
 
+def row_weights(rows: IntArray, audited: IntArray, weight: float) -> FloatArray:
+    """1 for an audited row, `weight` for one that keeps the teacher's label."""
+    return np.where(np.isin(rows, audited), 1.0, weight).astype(np.float32)
+
+
+def run_weighted_cell(data: Inputs, k: int, seed: int) -> dict[str, npt.NDArray[np.generic]]:
+    """The correction on the same audit with a teacher's label counting for less than an audited
+    one. The weight and `C` are chosen together by the main run's rule, 5-fold agreement with
+    gold on the audited rows; ties go to the larger weight, then the smaller `C`."""
+    audited = np.random.default_rng(seed).permutation(len(data.x))[:k]
+    hits = np.zeros((len(WEIGHTS), len(C_GRID)), dtype=np.int64)
+    for fold in range(FOLDS):
+        held = audited[np.arange(k) % FOLDS == fold]
+        rows, like = training_set(data, audited, "correct", held)
+        for i, weight in enumerate(WEIGHTS):
+            path = fit_path(data.x[rows], like, C_GRID, row_weights(rows, audited, weight))
+            for j, head in enumerate(path):
+                hits[i, j] += int((answer(data.x[held], head) == data.gold[held]).sum())
+    i, j = divmod(int(hits.argmax()), len(C_GRID))
+    rows, like = training_set(data, audited, "correct")
+    weights = row_weights(rows, audited, WEIGHTS[i])
+    head = fit_path(data.x[rows], like, C_GRID[: j + 1], weights)[-1]
+    return {
+        "correct_weighted": answer(data.x_test, head).astype(np.uint8),
+        "weight": np.array(WEIGHTS[i]),
+        "c": np.array(C_GRID[j]),
+    }
+
+
 def _work(job: tuple[str, str, int, int]) -> None:
     folder, kind, k, seed = Path(job[0]), job[1], job[2], job[3]
     path = folder / f"cell-{k}-{seed}.npz"
     if path.exists():
         return
-    run = run_cell if kind == "audit" else run_control_cell
+    run = {"audit": run_cell, "control": run_control_cell, "weighted": run_weighted_cell}[kind]
     cell = run(Inputs.load(folder / "inputs.npz"), k, seed)
     partial = path.with_suffix(".partial.npz")
     np.savez(partial, **cell)  # type: ignore[arg-type]
@@ -391,9 +437,15 @@ def run_cells(
     cache is keyed by the inputs, the settings and the code that computes a cell."""
     h = hashlib.sha256(repr((C_GRID, FIXED_C, FOLDS, MAX_ITER, GTOL, KS)).encode())
     code = (confusion_matrix, head_prior, likelihood, objective, fit_path, answer)
-    cell = (run_cell,) if kind == "audit" else (run_control_cell, corrupt_pairs)
+    cell = {
+        "audit": (run_cell,),
+        "control": (run_control_cell, corrupt_pairs),
+        "weighted": (run_weighted_cell, row_weights),
+    }[kind]
     for part in (*code, training_set, choose_c, *cell):
         h.update(inspect.getsource(part).encode())
+    if kind == "weighted":
+        h.update(repr(WEIGHTS).encode())
     for value in vars(data).values():
         h.update(np.ascontiguousarray(value).tobytes())
     folder = cache / h.hexdigest()[:16]
@@ -767,11 +819,8 @@ def build_report(
 # ---------------------------------------------------------- the control: class-level noise
 
 
-def run_control(
-    name: str, encoder: FrozenEncoder, settings: Settings, workers: int
-) -> tuple[Report, dict[str, npt.NDArray[np.generic]]]:
-    """`run_control_cell` on the main run's audits, stacked with its committed answers."""
-    ready = prepare(name, encoder, settings)
+def _main_run(ready: Prepared, name: str) -> tuple[Path, dict[str, npt.NDArray[np.generic]]]:
+    """The main run's folder and committed answers, checked to be on the same rows and audits."""
     folder = RESULTS_DIR / f"audit-{name}-{file_safe(ready.pool.teacher_model)}"
     if not (folder / "answers.npz").exists():
         raise ConfigError(f"{folder}/answers.npz is missing; run `python -m eval.audit` first")
@@ -779,6 +828,15 @@ def run_control(
         main = dict(f)
     if main["ids"].tolist() != ready.test.ids or main["draw_seeds"].tolist() != list(DRAW_SEEDS):
         raise ConfigError(f"{folder} was scored on other test rows or audits")
+    return folder, main
+
+
+def run_control(
+    name: str, encoder: FrozenEncoder, settings: Settings, workers: int
+) -> tuple[Report, dict[str, npt.NDArray[np.generic]]]:
+    """`run_control_cell` on the main run's audits, stacked with its committed answers."""
+    ready = prepare(name, encoder, settings)
+    folder, main = _main_run(ready, name)
     cache = settings.home / "eval" / "audit"
     cells = run_cells(ready.data, cache, workers, "control", CONTROL_KS)
     shape = (len(CONTROL), len(CONTROL_KS), DRAWS, len(ready.test.ids))
@@ -828,6 +886,62 @@ def control_report(saved: Mapping[str, npt.NDArray[np.generic]]) -> Report:
         r["control_minus_gold_alone"]["high"] >= 0 and r["control_minus_real"]["low"] > 0  # type: ignore[index]
         for r in late
     )
+    return {"test_rows": s.test_rows, "rows": rows, "prediction_held": held}
+
+
+# ---------------------------------------------------------- how much a teacher's label counts
+
+
+def run_weighted(
+    name: str, encoder: FrozenEncoder, settings: Settings, workers: int
+) -> tuple[Report, dict[str, npt.NDArray[np.generic]]]:
+    """`run_weighted_cell` on the main run's audits, stacked with its committed answers."""
+    ready = prepare(name, encoder, settings)
+    folder, main = _main_run(ready, name)
+    cells = run_cells(ready.data, settings.home / "eval" / "audit", workers, "weighted", KS)
+    answers = np.zeros((len(KS), DRAWS, len(ready.test.ids)), dtype=np.uint8)
+    chosen = np.zeros((2, len(KS), DRAWS))
+    for (k, seed), path in cells.items():
+        j, d = KS.index(k), DRAW_SEEDS.index(seed)
+        with np.load(path) as cell:
+            answers[j, d] = cell["correct_weighted"]
+            chosen[:, j, d] = cell["weight"], cell["c"]
+    source = {"dataset": name, "teacher_model": ready.pool.teacher_model, "run": folder.name}
+    return {"source": source, "weights": list(WEIGHTS)}, {
+        **main,
+        "weighted": answers,
+        "weighted_choice": chosen,
+    }
+
+
+def weighted_report(saved: Mapping[str, npt.NDArray[np.generic]]) -> Report:
+    """The weighted correction against gold alone and the unweighted one, on the same audits."""
+    main_ks = saved["ks"].tolist()
+    variants = saved["variants"].tolist()
+    mine = ("gold", "correct")
+    real = saved["answers"][[variants.index(v) for v in mine]][:, [main_ks.index(k) for k in KS]]
+    s = score(
+        {
+            **saved,
+            "answers": np.concatenate([real, saved["weighted"][None]]),
+            "variants": np.array([*mine, "weighted"]),
+            "ks": np.array(KS),
+        }
+    )
+    rows: list[Report] = [
+        {
+            "k": k,
+            "gold_alone": _interval(s.mean["gold", k], s.resampled["gold", k]),
+            "weighted": _interval(s.mean["weighted", k], s.resampled["weighted", k]),
+            "weighted_minus_gold_alone": s.minus(("weighted", k), ("gold", k)),
+            "weighted_minus_correct": s.minus(("weighted", k), ("correct", k)),
+            "chosen_weights": sorted(saved["weighted_choice"][0, j].tolist()),
+            "chosen_c": sorted(saved["weighted_choice"][1, j].tolist()),
+        }
+        for j, k in enumerate(KS)
+    ]
+    late = [r["weighted_minus_gold_alone"] for r in rows if r["k"] in C_KS]
+    held = all(d["high"] >= 0 for d in late)  # type: ignore[index]
     return {"test_rows": s.test_rows, "rows": rows, "prediction_held": held}
 
 
@@ -967,6 +1081,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="the correction on the teacher's confusions dealt to random inputs instead",
     )
+    parser.add_argument(
+        "--weighted",
+        action="store_true",
+        help="the correction with the teacher's labels counting for less instead",
+    )
     parser.add_argument("--workers", type=int, default=_workers(4))
     args = parser.parse_args(argv)
     unknown = sorted(set(args.datasets) - set(DATASETS))
@@ -1011,7 +1130,22 @@ def main(argv: list[str] | None = None) -> int:
             np.savez_compressed(out / "answers.npz", control=saved["control"])
             held = "held" if report["prediction_held"] else "failed"
             print(f"{name}: the control's prediction {held}; {out}")  # noqa: T201 - summary
-        for name in () if args.control else args.datasets:
+        for name in args.datasets if args.weighted else ():
+            started = time.perf_counter()
+            context, saved = run_weighted(name, encoder, settings, args.workers)
+            report = {**context, **weighted_report(saved)}
+            model = str(context["source"]["teacher_model"])  # type: ignore[index]
+            out = RESULTS_DIR / f"audit-weighted-{name}-{file_safe(model)}"
+            wall = time.perf_counter() - started
+            _write(out, report, probe._meta(command, provenance, model, wall))
+            np.savez_compressed(
+                out / "answers.npz",
+                weighted=saved["weighted"],
+                weighted_choice=saved["weighted_choice"],
+            )
+            held = "held" if report["prediction_held"] else "failed"
+            print(f"{name}: the weighted prediction {held}; {out}")  # noqa: T201 - summary
+        for name in () if args.control or args.weighted else args.datasets:
             started = time.perf_counter()
             context, saved = run_dataset(name, encoder, settings, args.workers)
             report = build_report(context, saved)

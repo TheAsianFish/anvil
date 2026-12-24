@@ -2541,6 +2541,40 @@ def _audit_control(runs: list[tuple[str, Report, Report]]) -> list[str]:
     return [*out, ""]
 
 
+def _audit_weighted(runs: list[tuple[str, Report, Report]]) -> list[str]:
+    if not runs:
+        return []
+    meta = runs[0][2]
+    wall = sum(float(m.get("wall_seconds", 0)) for _, _, m in runs)
+    marks = ", ".join(
+        f"{r['source']['dataset']} {'**held**' if r['prediction_held'] else '**failed**'}"
+        for _, r, _ in runs
+    )
+    weights = ", ".join(f"{w:g}" for w in runs[0][1]["weights"])
+    out = [
+        "#### A teacher's label counting for less than an audited one",
+        "",
+        f"- Raw output: {', '.join(f'`eval/results/{name}/`' for name, _, _ in runs)}; command"
+        f" `{meta.get('command', '?')}` at {_commit(meta)}; wall {_duration(wall)}; $0",
+        "- Same audits and test rows as above. The weight of an unaudited label"
+        f" ({weights}) and `C` are chosen together on the audited labels. Prediction (400 and"
+        f" 800): not below gold alone: {marks}",
+        "",
+        "| Dataset | Audited labels | Median weight | Gold alone | Weighted correction"
+        " | Minus gold alone | Minus the unweighted correction |",
+        "|---" * 7 + "|",
+    ]
+    for _, r, _ in runs:
+        for row in r["rows"]:
+            out.append(
+                f"| {r['source']['dataset']} | {row['k']}"
+                f" | {statistics.median(row['chosen_weights']):g} | {_eci(row['gold_alone'])}"
+                f" | {_eci(row['weighted'])} | {_signed(row['weighted_minus_gold_alone'])}"
+                f" | {_signed(row['weighted_minus_correct'])} |"
+            )
+    return [*out, ""]
+
+
 def render_audit(runs: list[tuple[str, Report, Report]]) -> str:
     """What the teacher's labels are worth in gold labels (`eval.audit`)."""
     studies = [run for run in runs if "analysis" in run[1]]
@@ -2580,7 +2614,8 @@ def render_audit(runs: list[tuple[str, Report, Report]]) -> str:
     out.append("")
     for name, r, meta in studies:
         out += _audit_details(name, r, meta)
-    out += _audit_control([run for run in runs if "prediction_held" in run[1]])
+    out += _audit_control([run for run in runs if run[0].startswith("audit-control-")])
+    out += _audit_weighted([run for run in runs if run[0].startswith("audit-weighted-")])
     for name, r, meta in runs:
         if "runs" in r:
             out += _audit_fine_tuned(name, r, meta)
