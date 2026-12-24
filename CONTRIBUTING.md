@@ -37,6 +37,10 @@ live tests and evals are skipped without it and nothing else needs it.
 | `make eval-extract-cascade` | M12: the tagger in the cascade from the committed extraction predictions (`python -m eval.extract --predictions eval/results/extract-mit_restaurant-gold/report.json`; no model, about 20 s): F1-vs-coverage curve, thresholds at F1 0.9 and 0.95 under the point, percentile and BCa rules (`calibrate.choose_statistic_threshold` on `extraction.entity_f1_statistic`), 200 unseen-half splits, M4's error kinds either side of the threshold and the per-kind AUROC of the confidence; writes `eval/results/cascade-extract-<dataset>-<teacher>/`. A full `make eval-extract` runs it on its own report |
 | `make eval-probe` | M14: a frozen `all-MiniLM-L6-v2` (revision pinned) with a linear head on the 2,000 pool labels of both M8 datasets, under gold and under the local teacher's committed labels, against the committed fine-tuned students (paired on the held-out ids and, for Banking77, on the test split's committed ModernBERT logits); the label-name lookup, five fresh gold draws, MTEB's protocol, 10/30/all examples per intent beside Casanueva et al. 2020, the `exact` thresholds, and one head-less encoder exported to ONNX and gated through all four heads; then `python -m eval.probe --pooling`, the gold head on the mean, [CLS] and pooler readings of the frozen encoder (`eval/results/pooling-*`). Downloads the encoder and `mteb/banking77`; embeddings are cached under `$ANVIL_HOME/eval/probe/`. Reads the committed `classify-*`, `noise-*` and `shift-*` reports. About 9 min of CPU once the embeddings are cached, about 9 more the first time |
 | `make eval-threads` | M14: SHA-256 of the weights after 40 same-seed training steps, in a new process per condition: 4 threads twice, 4 threads with the CPU shared, 2 threads, 4 threads on AVX2 kernels only. Run it on an otherwise idle machine; about 6 min |
+| `make site-assets` | M15: what the browser demo loads, under `site/public/model/`: the committed int8 encoder, the four `probe-*` heads, the labelled pools with embeddings from that same file, and the fixtures (what Python ONNX Runtime answers for every held-out input, the edge cases and the examples); writes `eval/results/web-export/`. About a minute. An export's bytes change every time, so the encoder is kept unless you run `python -m eval.web --export`, which re-exports it (30 s more) and refuses it unless int8 passes its gate through all four heads |
+| `make site` | build the browser demo into `site/dist` (Node 22.12+; `npm ci` on first use). `cd site && npm run dev` serves it while you edit; `npm run screenshot` retakes the README's picture |
+| `make site-check` | M15: the built site in real Chromium: the same token ids and answers as Python's fixtures, typing, examples, failure cases, every number against `eval/results/`, the 45 MB cap and the SHA-256 of the model; about 30 s. `.github/workflows/pages.yml` runs it before each deploy |
+| `make bench-web` | M15: the parity run again, writing `eval/results/bench-web/` (differences from Python, wasm latency); about 20 s, on an otherwise idle machine |
 | `make bench` | latency, throughput and cost table (M5) |
 | `make docker` | build the CLI image and the torch-free serving image (`--target serve`) |
 | `anvil push <export> --repo ns/name [--dry-run]` | write the model card (`README.md`) into an export and upload it to the Hugging Face Hub; needs `HF_TOKEN` unless `--dry-run` |
@@ -94,7 +98,11 @@ eval/             classify.py, extract.py and generate.py (the parity harnesses;
                   classify/*.yaml, extract/*.yaml and generate/*.yaml (dataset, sample, ceiling
                   prompt, task spec), labels/ (recorded teacher labels),
                   results/, spikes/
-docs/             notes/ (spikes)
+docs/             notes/ (spikes), screenshots/
+site/             the browser demo (M15): index.html names each number's source file and key in
+                  `data-figure`, figures.ts fills them in at build time; src/ (tokenizer, graph
+                  and heads in student.ts), tests/ (Playwright), public/model/ (written by
+                  `eval/web.py`: the one committed ONNX file, heads, pools, fixtures, manifest)
 notebooks/        anvil_gpu.ipynb, the Colab GPU run (M6)
 ```
 

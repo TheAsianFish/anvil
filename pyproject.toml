@@ -126,6 +126,7 @@ files = [
     "eval/coverage.py",
     "eval/probe.py",
     "eval/threads.py",
+    "eval/web.py",
 ]
 warn_unreachable = true
 

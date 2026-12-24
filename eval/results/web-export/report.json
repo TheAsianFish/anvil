@@ -1,0 +1,242 @@
+{
+  "bundle": {
+    "encoder": "sentence-transformers/all-MiniLM-L6-v2",
+    "revision": "8b3219a92973c328a8e22fadcfa821b5dc75636a",
+    "files": {
+      "ag_news.bin": {
+        "sha256": "2635f861904114b8875633ff680d425d06718a1a5df752c34ab073c3829aa8a9",
+        "bytes": 788320
+      },
+      "ag_news.fixtures.json": {
+        "sha256": "9185e0c0aa7836d639ece5c27118067f12a78efc344540898c6e4601bd966b6c",
+        "bytes": 342183
+      },
+      "ag_news.json": {
+        "sha256": "96e4d9808462955b7875b871cb70cc0359cd93f2a2d6fc9efc85616cd3bd2449",
+        "bytes": 487923
+      },
+      "anvil_encoder.json": {
+        "sha256": "f7cef95c06cca018d129ade37309e3df13b70dce086c49aca9db541af33928d9",
+        "bytes": 5357
+      },
+      "banking77.bin": {
+        "sha256": "c3fa5e51f7afb62c0a578bee23154aad588b89f45c3b10e471358af6774b2f39",
+        "bytes": 1013160
+      },
+      "banking77.fixtures.json": {
+        "sha256": "546bfc8a33844630f39e30198026ed4d5e0eb2d8aced1c39d660ec2b71c82152",
+        "bytes": 176199
+      },
+      "banking77.json": {
+        "sha256": "d531a3557054590a4d96ac453e6a52cbf86278df018187c41d82309a17cbe92b",
+        "bytes": 135977
+      },
+      "encoder.int8.onnx": {
+        "sha256": "2eb83ac26ee311408b6235dd995e0d52fab493c37e33bac4412dffe8c7b675c7",
+        "bytes": 23336413
+      },
+      "tokenizer.json": {
+        "sha256": "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0",
+        "bytes": 711661
+      }
+    }
+  },
+  "datasets": {
+    "ag_news": {
+      "max_length": 96,
+      "heads": {
+        "distilled": {
+          "run": "probe-ag_news-qwen2.5-3b",
+          "heldout": {
+            "n": 477,
+            "coverage": 0.7568134171907757,
+            "vs_gold": {
+              "kappa": 0.6939686094731501,
+              "accuracy": 0.7693920335429769,
+              "kappa_answered": 0.7654443897173636
+            },
+            "right_only_in_fp32": 3,
+            "right_only_in_int8": 15,
+            "agrees_with_fp32": 0.9580712788259959,
+            "agrees_with_fp32_answered": 1.0,
+            "vs_teacher": {
+              "kappa": 0.8225554647574674,
+              "accuracy": 0.8721174004192872,
+              "kappa_answered": 0.9326906203386857
+            }
+          },
+          "test": {
+            "n": 7600,
+            "coverage": 0.7673684210526316,
+            "vs_gold": {
+              "kappa": 0.663859649122807,
+              "accuracy": 0.7478947368421053,
+              "kappa_answered": 0.7489118412820719
+            },
+            "right_only_in_fp32": 102,
+            "right_only_in_int8": 85,
+            "agrees_with_fp32": 0.9709210526315789,
+            "agrees_with_fp32_answered": 1.0
+          }
+        },
+        "gold": {
+          "run": "probe-ag_news-gold",
+          "heldout": {
+            "n": 477,
+            "coverage": 0.8427672955974843,
+            "vs_gold": {
+              "kappa": 0.8402376251586519,
+              "accuracy": 0.8805031446540881,
+              "kappa_answered": 0.9163455055478329
+            },
+            "right_only_in_fp32": 9,
+            "right_only_in_int8": 5,
+            "agrees_with_fp32": 0.9685534591194969,
+            "agrees_with_fp32_answered": 1.0,
+            "vs_teacher": {
+              "kappa": 0.7216906273338314,
+              "accuracy": 0.790356394129979,
+              "kappa_answered": 0.7846227394866554
+            }
+          },
+          "test": {
+            "n": 7600,
+            "coverage": 0.8111842105263158,
+            "vs_gold": {
+              "kappa": 0.8245614035087719,
+              "accuracy": 0.868421052631579,
+              "kappa_answered": 0.9097526431935706
+            },
+            "right_only_in_fp32": 123,
+            "right_only_in_int8": 84,
+            "agrees_with_fp32": 0.9701315789473685,
+            "agrees_with_fp32_answered": 0.9998377939983779
+          }
+        }
+      },
+      "neighbour": {
+        "n": 477,
+        "pool": 2000,
+        "teacher_label_is_the_inputs_own": 0.8301886792452831,
+        "same_as_float32_embeddings": 0.9979035639412998
+      },
+      "native": {
+        "engine": "onnxruntime (CPython), int8, one input at a time, tokenizer and graph",
+        "threads": 1,
+        "n": 477,
+        "p50_ms": 3.731859999788867,
+        "p95_ms": 6.025378599861141
+      },
+      "python_without_graph_fusions": {
+        "answers": 994,
+        "label_mismatches": 3,
+        "label_mismatches_answered": 0,
+        "decision_mismatches": 4,
+        "max_confidence_gap": 0.11205300000000001
+      },
+      "fixtures": {
+        "heldout": 477,
+        "edge": 19,
+        "example": 1
+      }
+    },
+    "banking77": {
+      "max_length": 64,
+      "heads": {
+        "distilled": {
+          "run": "probe-banking77-qwen2.5-3b",
+          "heldout": {
+            "n": 496,
+            "coverage": 0.38306451612903225,
+            "vs_gold": {
+              "kappa": 0.5396096582963082,
+              "accuracy": 0.5463709677419355,
+              "kappa_answered": 0.7737967004932252
+            },
+            "right_only_in_fp32": 14,
+            "right_only_in_int8": 2,
+            "agrees_with_fp32": 0.9334677419354839,
+            "agrees_with_fp32_answered": 1.0,
+            "vs_teacher": {
+              "kappa": 0.6950101790685114,
+              "accuracy": 0.7016129032258065,
+              "kappa_answered": 0.9457530335474661
+            }
+          },
+          "test": {
+            "n": 3079,
+            "coverage": 0.4163689509581033,
+            "vs_gold": {
+              "kappa": 0.5939487181898606,
+              "accuracy": 0.5992205261448522,
+              "kappa_answered": 0.7871567771699166
+            },
+            "right_only_in_fp32": 54,
+            "right_only_in_int8": 44,
+            "agrees_with_fp32": 0.943163364728808,
+            "agrees_with_fp32_answered": 1.0
+          }
+        },
+        "gold": {
+          "run": "probe-banking77-gold",
+          "heldout": {
+            "n": 496,
+            "coverage": 0.9193548387096774,
+            "vs_gold": {
+              "kappa": 0.8812103594080338,
+              "accuracy": 0.8830645161290323,
+              "kappa_answered": 0.9220009969797379
+            },
+            "right_only_in_fp32": 6,
+            "right_only_in_int8": 5,
+            "agrees_with_fp32": 0.967741935483871,
+            "agrees_with_fp32_answered": 0.9956140350877193,
+            "vs_teacher": {
+              "kappa": 0.531372743175892,
+              "accuracy": 0.5383064516129032,
+              "kappa_answered": 0.5481953290870488
+            }
+          },
+          "test": {
+            "n": 3079,
+            "coverage": 0.9184800259824618,
+            "vs_gold": {
+              "kappa": 0.8795661228168759,
+              "accuracy": 0.8811302370899643,
+              "kappa_answered": 0.9229689623272338
+            },
+            "right_only_in_fp32": 54,
+            "right_only_in_int8": 25,
+            "agrees_with_fp32": 0.9636245534264372,
+            "agrees_with_fp32_answered": 0.9872701555869873
+          }
+        }
+      },
+      "neighbour": {
+        "n": 496,
+        "pool": 2000,
+        "teacher_label_is_the_inputs_own": 0.657258064516129,
+        "same_as_float32_embeddings": 0.9899193548387096
+      },
+      "native": {
+        "engine": "onnxruntime (CPython), int8, one input at a time, tokenizer and graph",
+        "threads": 1,
+        "n": 496,
+        "p50_ms": 1.362983000035456,
+        "p95_ms": 2.675766250263223
+      },
+      "python_without_graph_fusions": {
+        "answers": 1032,
+        "label_mismatches": 0,
+        "label_mismatches_answered": 0,
+        "decision_mismatches": 2,
+        "max_confidence_gap": 0.08701399999999992
+      },
+      "fixtures": {
+        "heldout": 496,
+        "edge": 19,
+        "example": 1
+      }
+    }
+  }
+}

@@ -16,3 +16,5 @@ tests
 notebooks
 docs
 dist
+site
+**/node_modules

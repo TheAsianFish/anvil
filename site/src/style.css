@@ -1,0 +1,286 @@
+:root {
+  color-scheme: light;
+  --page: #f7f7f5;
+  --surface: #ffffff;
+  --ink: #191919;
+  --ink-2: #5c5c5c;
+  --line: #dddcd8;
+  --track: #e7edf5;
+  --accent: #257de0;
+  --accent-ink: #1a62b5;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #111111;
+    --surface: #191919;
+    --ink: #efefef;
+    --ink-2: #a6a6a6;
+    --line: #333333;
+    --track: #28313c;
+    --accent: #338ced;
+    --accent-ink: #7db8f7;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+main {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 1.25rem 1.25rem 3rem;
+}
+section {
+  margin-top: 2.75rem;
+}
+header p,
+section > p,
+footer p {
+  max-width: 44rem;
+}
+a {
+  color: var(--accent-ink);
+}
+h1 {
+  font-size: clamp(1.6rem, 4vw, 2.3rem);
+  line-height: 1.2;
+  max-width: 22em;
+  margin: 0.75rem 0 0.5rem;
+  text-wrap: balance;
+}
+h2 {
+  font-size: 1.3rem;
+  margin: 0 0 0.5rem;
+}
+h3 {
+  font-size: 0.95rem;
+  margin: 0;
+}
+h3 small {
+  display: block;
+  font-weight: 400;
+  color: var(--ink-2);
+}
+.crumb {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+}
+.lede {
+  font-size: 1.08rem;
+  margin: 0;
+}
+header + section {
+  margin-top: 1.5rem;
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.4rem 0.8rem;
+  cursor: pointer;
+}
+button:hover:enabled {
+  border-color: var(--accent);
+}
+button:disabled {
+  color: var(--ink-2);
+  cursor: default;
+}
+button[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+button small {
+  color: var(--ink-2);
+}
+.switch,
+.examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.switch {
+  margin-bottom: 1rem;
+}
+.examples {
+  margin-top: 0.5rem;
+  font-size: 0.92rem;
+}
+label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 0.35rem;
+}
+textarea {
+  width: 100%;
+  font: inherit;
+  font-size: 1.08rem;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.65rem 0.8rem;
+  resize: vertical;
+}
+.status {
+  margin: 0.75rem 0 0.25rem;
+  color: var(--ink-2);
+  font-size: 0.92rem;
+  min-height: 1.5em;
+}
+progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
+}
+.cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 0.5rem;
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 1rem;
+  overflow-wrap: anywhere;
+}
+.card.main {
+  border-color: var(--accent);
+}
+.card p {
+  margin: 0.4rem 0 0;
+}
+.label {
+  font-size: 1.35rem;
+  font-weight: 650;
+  line-height: 1.25;
+}
+.bars {
+  list-style: none;
+  margin: 0.9rem 0 0;
+  padding: 0;
+  font-size: 0.86rem;
+}
+.bars li {
+  margin-top: 0.45rem;
+}
+.bars .row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.bars .value {
+  font-variant-numeric: tabular-nums;
+}
+.track {
+  position: relative;
+  height: 8px;
+  margin-top: 0.15rem;
+  background: var(--track);
+  border-radius: 0 4px 4px 0;
+}
+.fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 0 4px 4px 0;
+}
+.mark {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  background: var(--ink);
+}
+.note {
+  color: var(--ink-2);
+  font-size: 0.9rem;
+}
+.note b {
+  color: var(--ink);
+}
+.lesson {
+  margin: 1rem 0 0;
+  min-height: 1.5em;
+}
+blockquote {
+  margin: 0.6rem 0 0;
+  padding-left: 0.7rem;
+  border-left: 3px solid var(--line);
+  max-height: 9em;
+  overflow: auto;
+}
+dl {
+  margin: 0.8rem 0 0;
+}
+dt {
+  color: var(--ink-2);
+  font-size: 0.86rem;
+}
+dd {
+  margin: 0 0 0.4rem;
+  font-weight: 600;
+}
+.scroll {
+  overflow-x: auto;
+}
+table {
+  border-collapse: collapse;
+  font-size: 0.94rem;
+}
+th,
+td {
+  text-align: left;
+  vertical-align: bottom;
+  padding: 0.5rem 1.1rem 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+}
+thead th {
+  color: var(--ink-2);
+  font-weight: 500;
+  font-size: 0.86rem;
+}
+tbody th {
+  font-weight: 500;
+}
+td {
+  font-variant-numeric: tabular-nums;
+}
+.headline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 2.5rem;
+}
+.headline b {
+  display: block;
+  font-size: 2.2rem;
+  line-height: 1.1;
+}
+footer {
+  margin-top: 3rem;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 0.88rem;
+}
+@media (max-width: 760px) {
+  .cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

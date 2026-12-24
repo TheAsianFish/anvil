@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Anvil: a language model's classifier, distilled to run in this tab</title>
+    <meta
+      name="description"
+      content="Type a sentence and a small student model, trained on a language model's labels, answers on your own machine. With its confidence, its latency and its measured agreement."
+    />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <p class="crumb">
+          <strong>Anvil</strong>
+          <a href="https://github.com/TheAsianFish/anvil">Source on GitHub</a>
+        </p>
+        <h1>Replace an LLM call with a small model, and know how often it agrees.</h1>
+        <p class="lede">
+          Teams often send every ticket or message to a large language model just to get one label.
+          Anvil trains a small <em>student</em> to copy that <em>teacher</em>. This student is
+          <b data-figure="web-export/report.json#bundle.files.encoder\.int8\.onnx.bytes" data-format="mb"></b>
+          and runs in this tab: what you type never leaves your machine.
+        </p>
+      </header>
+
+      <section aria-labelledby="try">
+        <h2 id="try">Try it</h2>
+        <div class="switch" role="group" aria-label="Task">
+          <button type="button" data-dataset="ag_news" aria-pressed="true">
+            News topics <small><span data-figure="probe-ag_news-gold/report.json#calibration.labels" data-format="int"></span> labels</small>
+          </button>
+          <button type="button" data-dataset="banking77" aria-pressed="false">
+            Banking requests <small><span data-figure="probe-banking77-gold/report.json#calibration.labels" data-format="int"></span> labels</small>
+          </button>
+        </div>
+        <label for="text">Type a sentence, or pick an example</label>
+        <textarea id="text" rows="3" maxlength="5000" spellcheck="false"></textarea>
+        <div id="examples" class="examples" role="group" aria-label="Examples"></div>
+        <p id="status" class="status" role="status"></p>
+        <progress id="progress" max="1" value="0" aria-label="Model download"></progress>
+
+        <div id="answer" class="cards" data-text>
+          <article class="card main" id="distilled">
+            <h3>The student <small>trained on the teacher's labels</small></h3>
+            <p class="label" data-part="label"></p>
+            <p class="decision" data-part="decision"></p>
+            <ul class="bars" data-part="bars"></ul>
+            <p class="note" data-part="latency"></p>
+            <p class="note" data-part="tokens"></p>
+          </article>
+          <article class="card" id="gold">
+            <h3>Same model, better labels <small>trained on human labels</small></h3>
+            <p class="label" data-part="label"></p>
+            <p class="decision" data-part="decision"></p>
+            <ul class="bars" data-part="bars"></ul>
+          </article>
+          <article class="card" id="neighbour">
+            <h3>Nearest training example <small>what the teacher taught</small></h3>
+            <blockquote data-part="text"></blockquote>
+            <dl>
+              <dt>The teacher said</dt>
+              <dd data-part="teacher"></dd>
+              <dt>The human label</dt>
+              <dd data-part="gold"></dd>
+            </dl>
+            <p class="note" data-part="verdict"></p>
+          </article>
+        </div>
+        <p id="lesson" class="lesson" data-text></p>
+        <p class="note" data-for="ag_news">
+          The teacher is <code>qwen2.5:3b</code>, an open model run locally, and it did not read your
+          sentence: you see its saved label for the closest of
+          <b data-figure="web-export/report.json#datasets.ag_news.neighbour.pool" data-format="int"></b>
+          training examples. That label matches what the teacher says about the sentence itself
+          <b data-figure="web-export/report.json#datasets.ag_news.neighbour.teacher_label_is_the_inputs_own" data-format="pct"></b>
+          of the time, and the teacher is wrong on
+          <b data-figure="probe-ag_news-qwen2.5-3b/report.json#heldout.teacher_vs_gold.accuracy" data-format="complement"></b>
+          of inputs, counted against the human labels.
+        </p>
+        <p class="note" data-for="banking77" hidden>
+          The teacher is <code>qwen2.5:3b</code>, an open model run locally, and it did not read your
+          sentence: you see its saved label for the closest of
+          <b data-figure="web-export/report.json#datasets.banking77.neighbour.pool" data-format="int"></b>
+          training examples. That label matches what the teacher says about the sentence itself
+          <b data-figure="web-export/report.json#datasets.banking77.neighbour.teacher_label_is_the_inputs_own" data-format="pct"></b>
+          of the time, and the teacher is wrong on
+          <b data-figure="probe-banking77-qwen2.5-3b/report.json#heldout.teacher_vs_gold.accuracy" data-format="complement"></b>
+          of inputs, counted against the human labels.
+        </p>
+      </section>
+
+      <section aria-labelledby="check">
+        <h2 id="check">Does your browser get the same answers as Python?</h2>
+        <p>
+          The answers Python's ONNX Runtime gave for every held-out input, plus edge cases (emoji,
+          Arabic, text over the length limit), are saved with the page. Run them all here and compare.
+        </p>
+        <button type="button" id="run-check" disabled>Run the comparison</button>
+        <p id="check-result" role="status" data-live></p>
+      </section>
+
+      <section aria-labelledby="parity">
+        <h2 id="parity">How good is the copy?</h2>
+        <p>
+          Scored on inputs the student never trained on. Agreement is Cohen's kappa: 0 is chance, 1 is
+          perfect. Below a confidence threshold the student does not answer and the input goes to the
+          teacher; the threshold was picked to keep agreement with the teacher at or above
+          <b data-figure="probe-banking77-qwen2.5-3b/report.json#calibration.full.0\.9.target_kappa" data-format="published"></b>.
+        </p>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Task</th>
+                <th>Agreement with the teacher</th>
+                <th>Answers itself</th>
+                <th>Agreement when it answers</th>
+                <th>Student against human labels</th>
+                <th>Teacher against human labels</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>News topics (AG News)</th>
+                <td data-figure="web-export/report.json#datasets.ag_news.heads.distilled.heldout.vs_teacher.kappa" data-format="k3"></td>
+                <td data-figure="web-export/report.json#datasets.ag_news.heads.distilled.heldout.coverage" data-format="pct"></td>
+                <td data-figure="web-export/report.json#datasets.ag_news.heads.distilled.heldout.vs_teacher.kappa_answered" data-format="k3"></td>
+                <td data-figure="web-export/report.json#datasets.ag_news.heads.distilled.heldout.vs_gold.kappa" data-format="k3"></td>
+                <td data-figure="probe-ag_news-qwen2.5-3b/report.json#heldout.teacher_vs_gold.kappa" data-format="k3"></td>
+              </tr>
+              <tr>
+                <th>Banking requests (Banking77)</th>
+                <td data-figure="web-export/report.json#datasets.banking77.heads.distilled.heldout.vs_teacher.kappa" data-format="k3"></td>
+                <td data-figure="web-export/report.json#datasets.banking77.heads.distilled.heldout.coverage" data-format="pct"></td>
+                <td data-figure="web-export/report.json#datasets.banking77.heads.distilled.heldout.vs_teacher.kappa_answered" data-format="k3"></td>
+                <td data-figure="web-export/report.json#datasets.banking77.heads.distilled.heldout.vs_gold.kappa" data-format="k3"></td>
+                <td data-figure="probe-banking77-qwen2.5-3b/report.json#heldout.teacher_vs_gold.kappa" data-format="k3"></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          The student ends up about as good as its teacher and no better: it learns the teacher's
+          mistakes with everything else. These rows score the exact file this page runs, one input at
+          a time, on
+          <b data-figure="web-export/report.json#datasets.ag_news.heads.distilled.heldout.n" data-format="int"></b>
+          and
+          <b data-figure="web-export/report.json#datasets.banking77.heads.distilled.heldout.n" data-format="int"></b>
+          inputs. The threshold was picked on those same inputs, before the model was compressed to
+          8-bit weights.
+        </p>
+      </section>
+
+      <section aria-labelledby="outside">
+        <h2 id="outside">Is a small frozen model good enough?</h2>
+        <p>
+          With clean labels, yes. On Banking77's official test set
+          (<b data-figure="probe-banking77-gold/report.json#test.n" data-format="int"></b> inputs), an
+          off-the-shelf sentence encoder that is never trained, plus one linear layer, beats the
+          ModernBERT I fine-tuned on the same
+          <b data-figure="probe-banking77-gold/report.json#source.pool" data-format="int"></b> human labels:
+        </p>
+        <p class="headline">
+          <span><b data-figure="probe-banking77-gold/report.json#test.all.vs_gold.kappa" data-format="k3"></b> frozen encoder, linear layer</span>
+          <span><b data-figure="probe-banking77-gold/report.json#test.all.modernbert_vs_gold.kappa" data-format="k3"></b> fine-tuned ModernBERT</span>
+        </p>
+        <p>
+          The gap is
+          <b data-figure="probe-banking77-gold/report.json#test.all.probe_minus_modernbert.estimate" data-format="signed3"></b>
+          kappa (95% interval
+          <b data-figure="probe-banking77-gold/report.json#test.all.probe_minus_modernbert.low" data-format="signed3"></b>
+          to
+          <b data-figure="probe-banking77-gold/report.json#test.all.probe_minus_modernbert.high" data-format="signed3"></b>).
+          ModernBERT ran with default settings that I did not tune. Beside published results on the
+          same test set, in percent correct by training examples per label:
+        </p>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr><th>Model</th><th>10</th><th>30</th><th>All</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>MiniLM frozen, linear layer (this project)</th>
+                <td data-figure="probe-banking77-gold/report.json#outside.casanueva.probe.10.accuracy.mean" data-format="points"></td>
+                <td data-figure="probe-banking77-gold/report.json#outside.casanueva.probe.30.accuracy.mean" data-format="points"></td>
+                <td data-figure="probe-banking77-gold/report.json#outside.casanueva.probe.full.accuracy.mean" data-format="points"></td>
+              </tr>
+              <tr>
+                <th>BERT-large, fine-tuned (Casanueva et al., 2020)</th>
+                <td data-figure="probe-banking77-gold/report.json#outside.casanueva.published.BERT-large, fine-tuned.10" data-format="published"></td>
+                <td data-figure="probe-banking77-gold/report.json#outside.casanueva.published.BERT-large, fine-tuned.30" data-format="published"></td>
+                <td data-figure="probe-banking77-gold/report.json#outside.casanueva.published.BERT-large, fine-tuned.full" data-format="published"></td>
+              </tr>
+              <tr>
+                <th>USE + ConveRT, frozen (Casanueva et al., 2020)</th>
+                <td data-figure="probe-banking77-gold/report.json#outside.casanueva.published.USE + ConveRT, frozen.10" data-format="published"></td>
+                <td data-figure="probe-banking77-gold/report.json#outside.casanueva.published.USE + ConveRT, frozen.30" data-format="published"></td>
+                <td data-figure="probe-banking77-gold/report.json#outside.casanueva.published.USE + ConveRT, frozen.full" data-format="published"></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">
+          The published rows are quoted from
+          <a href="https://arxiv.org/abs/2003.04807">their Table 3</a>, not re-run. Their 10- and
+          30-example subsets differ from mine, where I average
+          <b data-figure="probe-banking77-gold/report.json#outside.casanueva.draws" data-format="int"></b>
+          random draws. To check my scoring, I also repeated
+          <a href="https://github.com/embeddings-benchmark/results">MTEB's</a> test of this encoder:
+          <b data-figure="probe-banking77-gold/report.json#outside.mteb.mean" data-format="points"></b> here,
+          <b data-figure="probe-banking77-gold/report.json#outside.mteb.published_mean" data-format="points"></b>
+          published. Both tables use full-precision weights. In the 8-bit file on this page, the
+          human-label head scores
+          <b data-figure="web-export/report.json#datasets.banking77.heads.gold.test.vs_gold.kappa" data-format="k3"></b>
+          kappa on the test set.
+        </p>
+      </section>
+
+      <footer>
+        <p>
+          No server and no trackers: the model, its weights and ONNX Runtime's WebAssembly build are
+          static files from this site. Every number in the tables is read from the repository's
+          <a href="https://github.com/TheAsianFish/anvil/tree/main/eval/results">raw results</a> when
+          the page is built. Methods and limits:
+          <a href="https://github.com/TheAsianFish/anvil/blob/main/RESULTS.md">RESULTS.md</a>.
+        </p>
+        <p>
+          Encoder: <a href="https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2">all-MiniLM-L6-v2</a>
+          (Apache-2.0). Example texts: <a href="https://huggingface.co/datasets/PolyAI/banking77">Banking77</a>
+          (PolyAI, CC BY 4.0) and
+          <a href="http://groups.di.unipi.it/~gulli/AG_corpus_of_news_articles.html">AG's news corpus</a>
+          (academic, non-commercial use).
+        </p>
+      </footer>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
