@@ -1,4 +1,6 @@
-# Anvil
+# Anvil: [try the student in your browser](https://theasianfish.github.io/anvil/)
+
+[![The browser demo: a typed banking request, the student's label with its confidence and latency, the same model trained on human labels, and the nearest training example](https://raw.githubusercontent.com/TheAsianFish/anvil/main/docs/screenshots/browser-demo.png)](https://theasianfish.github.io/anvil/)
 
 **Distil LLM calls into small, fast task models, with measured parity.**
 
@@ -29,8 +31,9 @@ with a LoRA adapter, trained on its own chat template and scored by
 execution match: the student's query and the teacher's run against the
 question's table in a sandboxed SQLite and must return the same rows.
 
-Status: **0.1.0, release-ready** (fourteen milestones done in
-[PLAN.md](PLAN.md): the seven that built the tool and seven studies of its measurements). The
+Status: **0.1.0, release-ready** (fifteen milestones done in
+[PLAN.md](PLAN.md): the seven that built the tool, seven studies of its measurements and the
+browser demo). The
 package builds a wheel that installs into a clean venv and runs the demo
 (`make wheel-check`); the release workflow publishes to PyPI and GHCR when a
 GitHub release is published, and `anvil push` uploads a student to the
@@ -655,6 +658,16 @@ slightly better than max softmax (AUROC 0.985 against 0.969 on CLINC), and
 distances to the training embeddings do no better (level on CLINC, worse on AG News). The model card now states that its
 coverage was measured in distribution.
 
+**Does a visitor's browser give Python's answers? (M15).** Almost. I registered "every
+committed input gets the Python label" and it failed: 5 of 2,026 labels differ. All five are
+near ties the student is too unsure to answer, so they go to the teacher either way. The
+tokenizer is not the cause (all 1,013 inputs get identical token ids). Dynamic int8 rounds
+again at every layer, so a last-bit difference between two builds of ONNX Runtime can grow
+into another label. Python shows the same effect against itself: turning off its graph fusions
+on the same file and CPU changes 3 labels. One input takes 21.3 ms (AG News) or 6.5 ms
+(Banking77) at the median in headless Chromium on one thread, five to six times what Python
+takes on the same machine.
+
 Text-to-SQL on WikiSQL (M6): Qwen2.5-0.5B-Instruct with a rank-16 LoRA
 adapter, 1,000 teacher queries, two epochs on CPU, 300 held-out questions
 scored by execution match in a sandboxed SQLite copy of each table. The
@@ -715,15 +728,16 @@ Planned in PLAN.md, evolution round 2:
   student flags the teacher's errors at AUROC about 0.7 against 0.9 for uniform noise,
   because systematic class confusions look like real labels; see Results)
 
-Planned in PLAN.md, evolution round 3 (M14 built):
+Planned in PLAN.md, evolution round 3 (M14 and M15 built):
 
 - [x] M14: does fine-tuning earn its cost at 2,000 labels? A frozen sentence encoder with a
   linear head beside the fine-tuned students (it beats ModernBERT on Banking77's test split by
   0.038 kappa, ties it on AG News, and one 23 MB int8 encoder serves every head; MTEB's
   published number reproduces to the row; see Results)
-- [ ] M15: the student in a browser tab: a GitHub Pages site where the int8 student answers
+- [x] M15: the student in a browser tab: a GitHub Pages site where the int8 student answers
   typed input through `onnxruntime-web`, with its latency, the cascade's decision and the
-  teacher's committed label for the nearest example
+  teacher's committed label for the nearest example (5 of 2,026 labels differ from Python's,
+  none on an input either side would answer; see Results)
 - [ ] M16: what is a teacher label worth in gold labels? A small audited set used alone, as
   overrides and as a confusion-matrix loss correction (`make eval-audit`)
 

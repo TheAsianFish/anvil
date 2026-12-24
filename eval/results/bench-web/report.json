@@ -1,0 +1,146 @@
+{
+  "source": {
+    "teacher_model": "qwen2.5:3b"
+  },
+  "browser": "Chromium 161.0.8219.4 (headless)",
+  "threads": 1,
+  "start_ms": 526.7999999998137,
+  "site_bytes": 42009459,
+  "datasets": {
+    "ag_news": {
+      "dataset": "ag_news",
+      "fixtures": 497,
+      "tokenMismatches": [],
+      "labelMismatches": [
+        {
+          "id": "ag_news-74513",
+          "kind": "heldout",
+          "head": "distilled",
+          "python": {
+            "label": 0,
+            "confidence": 0.476144,
+            "answers": false
+          },
+          "browser": {
+            "label": 1,
+            "confidence": 0.45045606393869464,
+            "answers": false
+          }
+        },
+        {
+          "id": "ag_news-28572",
+          "kind": "heldout",
+          "head": "gold",
+          "python": {
+            "label": 0,
+            "confidence": 0.488239,
+            "answers": false
+          },
+          "browser": {
+            "label": 1,
+            "confidence": 0.4966014754048729,
+            "answers": false
+          }
+        },
+        {
+          "id": "ag_news-74003",
+          "kind": "heldout",
+          "head": "gold",
+          "python": {
+            "label": 0,
+            "confidence": 0.392486,
+            "answers": false
+          },
+          "browser": {
+            "label": 3,
+            "confidence": 0.40093965387405883,
+            "answers": false
+          }
+        },
+        {
+          "id": "ag_news-93317",
+          "kind": "heldout",
+          "head": "gold",
+          "python": {
+            "label": 2,
+            "confidence": 0.437725,
+            "answers": false
+          },
+          "browser": {
+            "label": 1,
+            "confidence": 0.43652326806234565,
+            "answers": false
+          }
+        }
+      ],
+      "labelMismatchesAnswered": 0,
+      "decisionMismatches": [
+        {
+          "id": "ag_news-58367",
+          "kind": "heldout",
+          "head": "gold",
+          "python": {
+            "label": 2,
+            "confidence": 0.733864,
+            "answers": false
+          },
+          "browser": {
+            "label": 2,
+            "confidence": 0.7387822508384427,
+            "answers": true
+          }
+        }
+      ],
+      "neighbourMismatches": 2,
+      "maxConfidenceGap": 0.09126519001913497,
+      "timed": 477,
+      "p50": 21.300000000046566,
+      "p95": 34.95999999991618
+    },
+    "banking77": {
+      "dataset": "banking77",
+      "fixtures": 516,
+      "tokenMismatches": [],
+      "labelMismatches": [
+        {
+          "id": "combining accents",
+          "kind": "edge",
+          "head": "distilled",
+          "python": {
+            "label": 70,
+            "confidence": 0.105988,
+            "answers": false
+          },
+          "browser": {
+            "label": 69,
+            "confidence": 0.10613340711017719,
+            "answers": false
+          }
+        }
+      ],
+      "labelMismatchesAnswered": 0,
+      "decisionMismatches": [
+        {
+          "id": "banking77-6015",
+          "kind": "heldout",
+          "head": "gold",
+          "python": {
+            "label": 66,
+            "confidence": 0.510286,
+            "answers": true
+          },
+          "browser": {
+            "label": 66,
+            "confidence": 0.5034385405097801,
+            "answers": false
+          }
+        }
+      ],
+      "neighbourMismatches": 2,
+      "maxConfidenceGap": 0.08950543617661488,
+      "timed": 496,
+      "p50": 6.5,
+      "p95": 14.45000000006985
+    }
+  }
+}

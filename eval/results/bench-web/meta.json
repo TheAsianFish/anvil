@@ -1,0 +1,17 @@
+{
+  "command": "make bench-web",
+  "git_sha": "9b73a1f1bfbbc2cb1855ee0fb1f2168f8deeb40a",
+  "git_dirty": false,
+  "node": "v24.24.0",
+  "platform": "linux x64",
+  "cpus": 4,
+  "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+  "versions": {
+    "onnxruntime-web": "1.31.1",
+    "@huggingface/tokenizers": "0.3.0",
+    "@playwright/test": "1.66.1"
+  },
+  "wall_seconds": 17.238,
+  "spent_usd": 0,
+  "finished_at": "2026-12-24T12:02:07Z"
+}
