@@ -664,7 +664,7 @@ near ties the student is too unsure to answer, so they go to the teacher either 
 tokenizer is not the cause (all 1,013 inputs get identical token ids). Dynamic int8 rounds
 again at every layer, so a last-bit difference between two builds of ONNX Runtime can grow
 into another label. Python shows the same effect against itself: turning off its graph fusions
-on the same file and CPU changes 3 labels. One input takes 21.3 ms (AG News) or 6.5 ms
+on the same file and CPU changes 3 labels. One input takes 21.4 ms (AG News) or 6.5 ms
 (Banking77) at the median in headless Chromium on one thread, five to six times what Python
 takes on the same machine.
 

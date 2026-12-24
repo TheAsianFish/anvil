@@ -4,8 +4,8 @@
   },
   "browser": "Chromium 161.0.8219.4 (headless)",
   "threads": 1,
-  "start_ms": 526.7999999998137,
-  "site_bytes": 42009459,
+  "start_ms": 515.6999999997206,
+  "site_bytes": 42009605,
   "datasets": {
     "ag_news": {
       "dataset": "ag_news",
@@ -94,8 +94,8 @@
       "neighbourMismatches": 2,
       "maxConfidenceGap": 0.09126519001913497,
       "timed": 477,
-      "p50": 21.300000000046566,
-      "p95": 34.95999999991618
+      "p50": 21.399999999906868,
+      "p95": 35.20000000009313
     },
     "banking77": {
       "dataset": "banking77",
@@ -140,7 +140,7 @@
       "maxConfidenceGap": 0.08950543617661488,
       "timed": 496,
       "p50": 6.5,
-      "p95": 14.45000000006985
+      "p95": 14.300000000046566
     }
   }
 }

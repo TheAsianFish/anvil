@@ -1,6 +1,6 @@
 {
   "command": "make bench-web",
-  "git_sha": "9b73a1f1bfbbc2cb1855ee0fb1f2168f8deeb40a",
+  "git_sha": "ad203afdc49031be65cf80a4926aa857b8ab833c",
   "git_dirty": false,
   "node": "v24.24.0",
   "platform": "linux x64",
@@ -11,7 +11,7 @@
     "@huggingface/tokenizers": "0.3.0",
     "@playwright/test": "1.66.1"
   },
-  "wall_seconds": 17.238,
+  "wall_seconds": 17.043,
   "spent_usd": 0,
-  "finished_at": "2026-12-24T12:02:07Z"
+  "finished_at": "2026-12-24T12:12:13Z"
 }

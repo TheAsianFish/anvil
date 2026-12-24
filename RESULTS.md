@@ -18,7 +18,7 @@ directory under `eval/results/`.
 | Run | Eval | Teacher | Command | Commit | Wall time | Teacher $ |
 |---|---|---|---|---|---|---|
 | `bench-banking77-gold` | bench | gold | `python -m eval.bench --teacher gold` | `d0cfa4c` | 19m 27s | $0.00 |
-| `bench-web` | bench-web | qwen2.5:3b | `make bench-web` | `9b73a1f` | 0m 17s | $0.00 |
+| `bench-web` | bench-web | qwen2.5:3b | `make bench-web` | `ad203af` | 0m 17s | $0.00 |
 | `calibration-ag_news-gold` | eval-calibration | gold | `python -m eval.calibration ag_news --logits eval/results/calibration-ag_news-gold/logits.npz` | `52dd15a` | 1m 33s | $0.00 |
 | `calibration-ag_news-qwen2.5-3b` | eval-calibration | qwen2.5:3b | `python -m eval.calibration ag_news --logits eval/results/calibration-ag_news-qwen2.5-3b/logits.npz` | `c388f6d` | 1m 14s | $0.00 |
 | `calibration-banking77-gold` | eval-calibration | gold | `python -m eval.calibration banking77 --logits eval/results/calibration-banking77-gold/logits.npz` | `52dd15a` | 0m 57s | $0.00 |
@@ -675,7 +675,7 @@ the tokenizer from the graph.
 | Hypothesis (PLAN.md, evolution round 3) | Measured | Verdict |
 |---|---|---|
 | Every committed fixture gets the Python label | 2,021 of 2,026; 0 of the 5 on an input either side would answer | **failed** |
-| Single-thread wasm p50 under 30 ms in CI's Chromium | 21.3 ms (AG News), 6.5 ms (Banking77) in Chromium on the machine named below; the workflow prints its own | **held here**, CI's runner not measured yet |
+| Single-thread wasm p50 under 30 ms in CI's Chromium | 21.4 ms (AG News), 6.5 ms (Banking77) in Chromium on the machine named below; the workflow prints its own | **held here**, CI's runner not measured yet |
 
 - **The five flips are rounding, not a port bug.** Token ids are identical on all 1,013 inputs.
   Dynamic int8 picks a new scale from each layer's activations, so a last-bit difference moves
@@ -703,7 +703,7 @@ the tokenizer from the graph.
 <!-- BEGIN generated:web -->
 - Raw output: `eval/results/web-export/` (`python -m eval.web` at `010bd19`, Intel(R) Xeon(R) 6975P-C, onnxruntime 1.31.0)
 - Shipped encoder: `site/public/model/encoder.int8.onnx`, 23.3 MB, SHA-256 `2eb83ac26ee3`
-- Raw output: `eval/results/bench-web/` (`make bench-web` at `9b73a1f`, Intel(R) Xeon(R) 6975P-C, onnxruntime-web 1.31.1, Chromium 161.0.8219.4 (headless), one thread)
+- Raw output: `eval/results/bench-web/` (`make bench-web` at `ad203af`, Intel(R) Xeon(R) 6975P-C, onnxruntime-web 1.31.1, Chromium 161.0.8219.4 (headless), one thread)
 - Built site: 42.0 MB; 0.5 s from the last byte downloaded to a warm session
 
 The same inputs in the browser and in Python, both heads (held-out inputs, edge cases and examples). The third row is the control: Python against itself, same file and CPU, with ONNX Runtime's extended graph fusions off:
@@ -717,7 +717,7 @@ The same inputs in the browser and in Python, both heads (held-out inputs, edge 
 | Answer-or-escalate differs: browser / control | 1 / 4 | 1 / 2 |
 | Largest confidence gap: browser / control | 0.091 / 0.112 | 0.090 / 0.087 |
 | Same nearest example, browser against Python | 495 of 497 | 514 of 516 |
-| Latency in the browser, p50 / p95 | 21.3 / 35.0 ms | 6.5 / 14.5 ms |
+| Latency in the browser, p50 / p95 | 21.4 / 35.2 ms | 6.5 / 14.3 ms |
 | Latency in Python, p50 / p95 | 3.7 / 6.0 ms | 1.4 / 2.7 ms |
 
 What the shipped int8 file scores in Python, one input at a time as the page sends them, with the `exact` 0.9 thresholds that were chosen on fp32:
