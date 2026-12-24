@@ -16,6 +16,8 @@ htmlcov/
 .anvil/
 checkpoints/
 *.onnx
+# The one model file the browser demo serves, pinned by SHA-256 in its manifest.
+!site/public/model/encoder.int8.onnx
 *.safetensors
 eval/results/**/checkpoints/
 eval/results/*-smoke/
@@ -34,3 +36,8 @@ CLAUDE.md
 AGENTS.md
 .claude/
 .agent/
+
+# Browser demo
+node_modules/
+site/test-results/
+site/playwright-report/

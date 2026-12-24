@@ -1,0 +1,23 @@
+{
+  "command": "python -m eval.web",
+  "git_sha": "54253bcb4ad2857692da013ab6670a7efcb53e08",
+  "git_dirty": true,
+  "anvil": "0.1.0",
+  "python": "3.12.16",
+  "platform": "Linux-7.0.0-1021-aws-x86_64-with-glibc2.43",
+  "cpus": 4,
+  "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+  "versions": {
+    "torch": "2.14.1+cpu",
+    "transformers": "5.20.1",
+    "tokenizers": "0.23.3",
+    "numpy": "2.5.4",
+    "scikit-learn": "1.9.1",
+    "onnxruntime": "1.31.0"
+  },
+  "teacher_model": "qwen2.5:3b",
+  "n_resamples": 1000,
+  "wall_seconds": 61.5,
+  "spent_usd": 0.0,
+  "finished_at": "2026-12-24T11:42:20Z"
+}
