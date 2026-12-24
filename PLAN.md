@@ -1007,6 +1007,26 @@ them is committed, and each milestone re-measures what it relies on).
   diagonal, and a second prior (the teacher-trained head's mean prediction per class, as in
   Hendrycks et al.) is a sensitivity row, never the headline. One
   confirmation on the fine-tuned MiniLM at k = 200 only if it fits in 30 minutes.
+  Rules fixed before the M16 run (committed with `eval/audit.py`, before any audited head was
+  scored on a test row). A draw is one permutation of the pool and its first k inputs are
+  audited, so budgets are nested. The head's `C` is chosen for every use by the same rule: 5-fold
+  agreement with gold on the audited labels, the only gold a user has, the stronger
+  regularisation on ties. The correction is not convex, so every fit starts from zero at the
+  smallest `C` and continues along the grid. Intervals resample draws and test rows together and
+  share the resamples, so differences are paired; the 2,000-input pool is fixed, so they say
+  nothing about another pool. The exchange rate is where gold alone's mean curve first reaches
+  the teacher-only head (M14's, committed), log-linear between budgets; gold alone also runs at
+  10 and 25 labels, only to locate a crossing under 50. "The teacher's labels stop helping" is
+  the same crossing of gold alone with each use of the teacher's labels. How the bars are read:
+  (a) the Banking77 exchange rate's estimate is in 150 to 250; (b) both of the correction's
+  gains at k = 200 have estimates of at least +0.03 (the intervals are reported, not part of the
+  bar); (c) at 400 and 800, for override and correction, the interval against gold alone does
+  not lie above zero; (d) on AG News the exchange rate is under 100 and the correction's interval
+  against gold alone lies above zero at no k. Rows that are not hypotheses: the second prior, the
+  teacher's true confusion matrix (from all 2,000 gold labels; no user has it) to separate a bad
+  estimate of the matrix from a wrong noise model, and every use at the pilot's fixed `C` of 10.
+  The fine-tuned confirmation is one draw at k = 200 on Banking77 with four trainings
+  (teacher, gold, override, correction) in parallel, one thread each.
 
 **Rejected.**
 
