@@ -8,6 +8,10 @@ the bundle this reads (see `anvil.export`):
     model.int8.onnx                  optional dynamic-int8 graph
     tokenizer.json                   the student's fast tokenizer
     anvil_export.json                BUNDLE_META: labels, max_length, calibration, parity, ...
+
+An encoder bundle (`anvil.export.export_encoder`) has the same model and tokenizer files, but
+its graph returns one pooled vector per text and its meta is ENCODER_META, so `anvil serve`
+never mistakes it for a classifier. `OnnxEncoder` reads it.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ from anvil.errors import ExportError
 from anvil.log import get_logger
 
 BUNDLE_META = "anvil_export.json"
+ENCODER_META = "anvil_encoder.json"
 TOKENIZER_FILE = "tokenizer.json"
 BUNDLE_FORMAT = 1
 Variant = Literal["fp32", "int8"]
@@ -75,6 +80,63 @@ def _number(meta: dict[str, object], key: str, where: Path, default: float | Non
     return float(value)
 
 
+def _open_tokenizer(
+    bundle: Path, meta: dict[str, object], pad_id: int, max_length: int
+) -> Tokenizer:
+    tok_path = bundle / TOKENIZER_FILE
+    if not tok_path.is_file():
+        raise ExportError(f"{bundle} has no {TOKENIZER_FILE}; {_EXPORT_HINT}")
+    tok = Tokenizer.from_file(str(tok_path))
+    # Reset whatever padding/truncation the file was saved with, so behaviour depends only
+    # on the bundle meta and matches the HF call `padding=True, truncation=True`.
+    tok.no_padding()
+    tok.no_truncation()
+    tok.enable_truncation(max_length, direction=str(meta.get("truncation_side") or "right"))
+    pad_token = tok.id_to_token(pad_id)
+    if pad_token is None:
+        raise ExportError(f"pad_token_id {pad_id} is not in {tok_path}; {_EXPORT_HINT}")
+    tok.enable_padding(
+        direction=str(meta.get("padding_side") or "right"), pad_id=pad_id, pad_token=pad_token
+    )
+    return tok
+
+
+def _open_session(model_file: Path, threads: int | None) -> ort.InferenceSession:
+    opts = ort.SessionOptions()
+    opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    opts.log_severity_level = 3
+    if threads is not None:
+        opts.intra_op_num_threads = threads
+    try:
+        return ort.InferenceSession(str(model_file), opts, providers=["CPUExecutionProvider"])
+    except Exception as exc:  # ORT raises its own untyped exception classes
+        raise ExportError(f"could not load {model_file} ({exc}); {_EXPORT_HINT}") from exc
+
+
+def _graph_inputs(session: ort.InferenceSession, model_file: Path) -> list[str]:
+    inputs = [str(i.name) for i in session.get_inputs()]
+    unknown = set(inputs) - {"input_ids", "attention_mask"}
+    if unknown:
+        raise ExportError(
+            f"{model_file} expects inputs {sorted(unknown)} that Anvil does not produce;"
+            f" {_EXPORT_HINT}"
+        )
+    return inputs
+
+
+def _encode(
+    tokenizer: Tokenizer, texts: Sequence[str]
+) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64]]:
+    """input_ids and attention_mask, padded to the longest text and truncated as set up."""
+    if not texts:
+        empty = np.zeros((0, 0), dtype=np.int64)
+        return empty, empty.copy()
+    encs = tokenizer.encode_batch(list(texts))
+    ids = np.asarray([e.ids for e in encs], dtype=np.int64)
+    mask = np.asarray([e.attention_mask for e in encs], dtype=np.int64)
+    return ids, mask
+
+
 class OnnxStudent:
     """An exported classifier: tokenizes with `tokenizer.json`, runs one ONNX graph."""
 
@@ -103,43 +165,9 @@ class OnnxStudent:
         if self.temperature <= 0:
             raise ExportError(f"{where}: temperature must be > 0; {_EXPORT_HINT}")
 
-        tok_path = path / TOKENIZER_FILE
-        if not tok_path.is_file():
-            raise ExportError(f"{path} has no {TOKENIZER_FILE}; {_EXPORT_HINT}")
-        tok = Tokenizer.from_file(str(tok_path))
-        # Reset whatever padding/truncation the file was saved with, so behaviour depends only
-        # on the bundle meta and matches the HF call `padding=True, truncation=True`.
-        tok.no_padding()
-        tok.no_truncation()
-        tok.enable_truncation(
-            self.max_length, direction=str(meta.get("truncation_side") or "right")
-        )
-        pad_token = tok.id_to_token(pad_id)
-        if pad_token is None:
-            raise ExportError(f"pad_token_id {pad_id} is not in {tok_path}; {_EXPORT_HINT}")
-        tok.enable_padding(
-            direction=str(meta.get("padding_side") or "right"), pad_id=pad_id, pad_token=pad_token
-        )
-        self._tokenizer = tok
-
-        opts = ort.SessionOptions()
-        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        opts.log_severity_level = 3
-        if threads is not None:
-            opts.intra_op_num_threads = threads
-        try:
-            self._session = ort.InferenceSession(
-                str(model_file), opts, providers=["CPUExecutionProvider"]
-            )
-        except Exception as exc:  # ORT raises its own untyped exception classes
-            raise ExportError(f"could not load {model_file} ({exc}); {_EXPORT_HINT}") from exc
-        self._inputs = [i.name for i in self._session.get_inputs()]
-        unknown = set(self._inputs) - {"input_ids", "attention_mask"}
-        if unknown:
-            raise ExportError(
-                f"{model_file} expects inputs {sorted(unknown)} that Anvil does not produce;"
-                f" {_EXPORT_HINT}"
-            )
+        self._tokenizer = _open_tokenizer(path, meta, pad_id, self.max_length)
+        self._session = _open_session(model_file, threads)
+        self._inputs = _graph_inputs(self._session, model_file)
         self._output = self._session.get_outputs()[0].name
 
     @classmethod
@@ -179,13 +207,7 @@ class OnnxStudent:
 
     def encode(self, texts: Sequence[str]) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64]]:
         """input_ids and attention_mask, padded to the longest text, cut at max_length."""
-        if not texts:
-            empty = np.zeros((0, 0), dtype=np.int64)
-            return empty, empty.copy()
-        encs = self._tokenizer.encode_batch(list(texts))
-        ids = np.asarray([e.ids for e in encs], dtype=np.int64)
-        mask = np.asarray([e.attention_mask for e in encs], dtype=np.int64)
-        return ids, mask
+        return _encode(self._tokenizer, texts)
 
     def logits(self, texts: Sequence[str], batch_size: int = 32) -> npt.NDArray[np.float32]:
         out: list[npt.NDArray[np.float32]] = []
@@ -204,3 +226,52 @@ class OnnxStudent:
 
     def predict(self, texts: Sequence[str]) -> list[str]:
         return [self.labels[i] for i in self.logits(texts).argmax(axis=1)]
+
+
+class OnnxEncoder:
+    """An exported frozen encoder: texts to unit vectors, cut at `max_length` tokens. The
+    length is the caller's because it belongs to the head, which was fitted at one."""
+
+    def __init__(
+        self,
+        path: Path,
+        model_file: Path,
+        meta: dict[str, object],
+        max_length: int,
+        threads: int | None = None,
+    ) -> None:
+        where = path / ENCODER_META
+        self.dim = int(_number(meta, "dim", where))
+        pad_id = int(_number(meta, "pad_token_id", where))
+        self._tokenizer = _open_tokenizer(path, meta, pad_id, max_length)
+        self._session = _open_session(model_file, threads)
+        self._inputs = _graph_inputs(self._session, model_file)
+        self._output = self._session.get_outputs()[0].name
+
+    @classmethod
+    def load(
+        cls, bundle: Path, max_length: int, variant: Variant = "fp32", threads: int | None = None
+    ) -> OnnxEncoder:
+        """Open `variant` of an encoder bundle; one that failed its parity gate is not there."""
+        path = bundle / ENCODER_META
+        try:
+            meta = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ExportError(f"{path} is unreadable ({exc}); export the encoder again") from exc
+        model_file = bundle / VARIANT_FILES[variant]
+        if not model_file.is_file():
+            raise ExportError(
+                f"{bundle} has no {variant} encoder: it was not exported or failed its gate"
+            )
+        return cls(bundle, model_file, meta, max_length, threads)
+
+    def embed(self, texts: Sequence[str], batch_size: int = 32) -> npt.NDArray[np.float32]:
+        out: list[npt.NDArray[np.float32]] = []
+        for start in range(0, len(texts), batch_size):
+            ids, mask = _encode(self._tokenizer, texts[start : start + batch_size])
+            feed = {"input_ids": ids, "attention_mask": mask}
+            result = self._session.run([self._output], {k: feed[k] for k in self._inputs})
+            out.append(np.asarray(result[0], dtype=np.float32))
+        if not out:
+            return np.zeros((0, self.dim), dtype=np.float32)
+        return np.concatenate(out)

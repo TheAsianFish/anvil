@@ -9,10 +9,15 @@ work for int8). Both graphs run the probes batched and the first SINGLE_PROBES o
 dynamic quantization scales activations per batch, so an int8 logit depends on the input's
 batch mates, and a served request is often a single input. The bundle layout is described in
 `anvil.runtime`.
+
+`export_encoder` is the opt-in second form: the graph ends at the pooled unit vector of a
+frozen encoder and holds no head, so one file serves every linear head fitted on it. Its gates
+are the same ones, read through each head it is given.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import shutil
@@ -37,11 +42,14 @@ from anvil.log import get_logger
 from anvil.runtime import (
     BUNDLE_FORMAT,
     BUNDLE_META,
+    ENCODER_META,
     TOKENIZER_FILE,
     VARIANT_FILES,
+    OnnxEncoder,
     OnnxStudent,
 )
 from anvil.students.encoder import META_FILE, EncoderClassifier
+from anvil.students.frozen import FrozenEncoder, LinearHead
 from anvil.students.tagger import META_FILE as TAGGER_META_FILE
 
 FP32_MAX_ABS_DIFF = 1e-4  # spike measured 8e-06 on ModernBERT-base
@@ -87,6 +95,30 @@ class ExportReport:
     fp32: Parity
     int8: Parity | None
     excluded_nodes: int  # MatMuls kept fp32 in the int8 graph
+
+
+@dataclass(frozen=True)
+class HeadProbe:
+    """One head to gate an encoder export through: its probe texts, the labels it was fitted to
+    agree with, and the calibration that decides which inputs it answers."""
+
+    name: str
+    head: LinearHead
+    max_length: int
+    texts: Sequence[str]
+    teacher_labels: Sequence[str]
+    temperature: float = 1.0
+    threshold: float | None = None
+
+
+@dataclass(frozen=True)
+class EncoderExport:
+    bundle: Path
+    fp32: dict[str, Parity]
+    int8: dict[str, Parity]
+    """By head name; empty without `int8=True`. The file is in the bundle only if all passed."""
+    sha256: dict[str, str]
+    """Of each graph file, by variant (an int8 graph that failed its gate included)."""
 
 
 class _LogitsOnly(torch.nn.Module):
@@ -208,9 +240,15 @@ def _probe_logits(texts: Sequence[str], run: Callable[[Sequence[str]], FloatArra
     return np.concatenate([run(texts), *singles]).astype(np.float32)
 
 
-def _export_graph(student: EncoderClassifier, path: Path, opset: int | None) -> None:
+def _export_graph(
+    module: torch.nn.Module,
+    tokenizer: Any,  # Any: a transformers tokenizer
+    path: Path,
+    opset: int | None,
+    output: str = "logits",
+) -> None:
     # Trace with batch 2 and a length above 2 so neither axis is specialised to a constant.
-    enc = student.tokenizer(
+    enc = tokenizer(
         ["anvil export trace", "x"], padding="max_length", max_length=8, return_tensors="pt"
     )
     example = (enc["input_ids"].to(torch.int64), enc["attention_mask"].to(torch.int64))
@@ -228,12 +266,12 @@ def _export_graph(student: EncoderClassifier, path: Path, opset: int | None) -> 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             torch.onnx.export(
-                _LogitsOnly(student.model).eval(),
+                module.eval(),
                 example,
                 str(path),
                 dynamo=True,
                 input_names=["input_ids", "attention_mask"],
-                output_names=["logits"],
+                output_names=[output],
                 dynamic_shapes={
                     "input_ids": {0: batch, 1: seq},
                     "attention_mask": {0: batch, 1: seq},
@@ -279,6 +317,129 @@ def _log(p: Parity) -> None:
     LOG.info("export variant", extra={"parity": asdict(p)})
 
 
+def _check_out(out: Path, meta_file: str) -> None:
+    if out.exists() and (
+        not out.is_dir() or (any(out.iterdir()) and not (out / meta_file).exists())
+    ):
+        raise ExportError(f"{out} exists and is not an Anvil bundle; choose another --out")
+
+
+def _staging_dir(out: Path) -> Path:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    for stale in out.parent.glob(f".{out.name}.export-*"):  # left by an interrupted export
+        shutil.rmtree(stale, ignore_errors=True)
+    # A plain mkdir, not tempfile.mkdtemp: mkdtemp makes the directory private (0700), and the
+    # bundle is an artifact other users and containers read (`docker run -v bundle:/model`).
+    tmp = out.parent / f".{out.name}.export-{uuid.uuid4().hex[:12]}"
+    tmp.mkdir()
+    return tmp
+
+
+def _swap_in(tmp: Path, out: Path) -> None:
+    # Swap by renames, so a crash never leaves `out` without a bundle in it for long and
+    # never loses the old one: it is only deleted once the new one is in place.
+    old = out.with_name(f".{out.name}.old")
+    if old.exists():
+        shutil.rmtree(old)
+    if out.exists():
+        out.rename(old)
+    try:
+        tmp.rename(out)
+    except OSError:
+        if old.exists() and not out.exists():
+            old.rename(out)  # put the previous bundle back
+        raise
+    if old.exists():
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def _fp32_parity(
+    got: FloatArray,
+    ref: FloatArray,
+    labels: list[str],
+    teacher_labels: Sequence[str] | None,
+    n: int,
+    size_mb: float,
+    started: float,
+) -> Parity:
+    max_diff, mean_diff, agreement = _compare(got, ref)
+    passed, gate = _fp32_gate(max_diff, agreement)
+    kappa, ref_kappa, drop = _kappas(labels, got, ref, teacher_labels)
+    parity = Parity(
+        variant="fp32", n=n, reference="pytorch",
+        max_abs_diff=max_diff, mean_abs_diff=mean_diff, agreement=agreement,
+        kappa=kappa, reference_kappa=ref_kappa, kappa_drop=drop, passed=passed, gate=gate,
+        size_mb=size_mb, seconds=round(time.perf_counter() - started, 2),
+    )  # fmt: skip
+    _log(parity)
+    return parity
+
+
+def _int8_parity(
+    got: FloatArray,
+    fp32_logits: FloatArray,
+    labels: list[str],
+    teacher_labels: Sequence[str] | None,
+    temperature: float,
+    threshold: float | None,
+    n: int,
+    size_mb: float,
+    started: float,
+) -> Parity:
+    """`fp32_logits` and `got` hold every probe batched, then the first SINGLE_PROBES alone:
+    dynamic int8 scales activations per batch, so the same text can get different int8 logits
+    with different batch mates, and the gate must see it served alone too."""
+    max_diff, mean_diff, agreement = _compare(got, fp32_logits)
+    kappa, ref_kappa, drop = _kappas(labels, got, fp32_logits, teacher_labels)
+    answered = np.ones(len(got), dtype=bool)
+    scope = "all probes"
+    if threshold is not None:
+        cut = threshold - THRESHOLD_TOLERANCE
+        # A flip reaches a caller when either graph would answer the input itself: the
+        # threshold was calibrated on fp32, but int8's own confidence decides when it serves.
+        answered = answered_by_either(fp32_logits, got, temperature, cut)
+        scope = (
+            f"the probes fp32 or int8 answers at threshold {threshold:.4f}, batched and one at"
+            " a time"
+        )
+    same = got.argmax(axis=1) == fp32_logits.argmax(axis=1)
+    # With no answered probe there is nothing a caller could see differ.
+    on_answered = float(same[answered].mean()) if answered.any() else 1.0
+    passed, gate = _int8_gate(on_answered, drop, scope)
+    parity = Parity(
+        variant="int8", n=n, reference="onnx-fp32",
+        max_abs_diff=max_diff, mean_abs_diff=mean_diff, agreement=agreement,
+        kappa=kappa, reference_kappa=ref_kappa, kappa_drop=drop, passed=passed, gate=gate,
+        size_mb=size_mb, seconds=round(time.perf_counter() - started, 2),
+        answered=int(answered.sum()), agreement_answered=on_answered,
+    )  # fmt: skip
+    _log(parity)
+    return parity
+
+
+def _quantize(
+    fp32_path: Path, q_path: Path, exclude: Callable[[onnx.ModelProto], list[str]]
+) -> int:
+    """Per-tensor dynamic int8 of the graph at `fp32_path`, keeping the nodes `exclude` names in
+    fp32; returns how many those are."""
+    from onnxruntime.quantization import QuantType, quantize_dynamic
+
+    model = onnx.load(str(fp32_path))
+    strip_initializer_value_info(model)
+    excluded = exclude(model)
+    try:
+        quantize_dynamic(
+            model,
+            q_path,
+            weight_type=QuantType.QInt8,
+            per_channel=False,
+            nodes_to_exclude=excluded,
+        )
+    except Exception as exc:  # the quantizer raises ORT and onnx exception types
+        raise ExportError(f"int8 quantization failed: {type(exc).__name__}: {exc}") from exc
+    return len(excluded)
+
+
 def export_student(
     student_dir: Path,
     out: Path,
@@ -304,10 +465,7 @@ def export_student(
         raise ExportError(
             f"{len(teacher_labels)} teacher labels for {len(texts)} probe texts; pass one per text"
         )
-    if out.exists() and (
-        not out.is_dir() or (any(out.iterdir()) and not (out / BUNDLE_META).exists())
-    ):
-        raise ExportError(f"{out} exists and is not an Anvil bundle; choose another --out")
+    _check_out(out, BUNDLE_META)
     student = _load_classifier(student_dir)
     calib = calibration or {}
     temperature = _calib_number(calib, "temperature")
@@ -315,13 +473,7 @@ def export_student(
     if temperature is not None and temperature <= 0:
         raise ExportError(f"calibration temperature must be > 0, got {temperature}; recalibrate")
 
-    out.parent.mkdir(parents=True, exist_ok=True)
-    for stale in out.parent.glob(f".{out.name}.export-*"):  # left by an interrupted export
-        shutil.rmtree(stale, ignore_errors=True)
-    # A plain mkdir, not tempfile.mkdtemp: mkdtemp makes the directory private (0700), and the
-    # bundle is an artifact other users and containers read (`docker run -v bundle:/model`).
-    tmp = out.parent / f".{out.name}.export-{uuid.uuid4().hex[:12]}"
-    tmp.mkdir()
+    tmp = _staging_dir(out)
     try:
         meta: dict[str, object] = {
             "format": BUNDLE_FORMAT,
@@ -343,7 +495,7 @@ def export_student(
         t0 = time.perf_counter()
         fp32_path = tmp / VARIANT_FILES["fp32"]
         try:
-            _export_graph(student, fp32_path, opset)
+            _export_graph(_LogitsOnly(student.model), student.tokenizer, fp32_path, opset)
         except Exception as exc:  # the exporter raises many unrelated exception types
             raise ExportError(
                 f"torch.onnx.export failed for {student_dir}: {type(exc).__name__}: {exc}"
@@ -351,22 +503,20 @@ def export_student(
         onnx_fp32 = OnnxStudent(tmp, fp32_path, meta, "fp32")
         ref = _probe_logits(texts, lambda b: _torch_logits(student, b))
         got = _probe_logits(texts, onnx_fp32.logits)
-        max_diff, mean_diff, agreement = _compare(got, ref)
-        passed, gate = _fp32_gate(max_diff, agreement)
-        kappa, ref_kappa, drop = _kappas(student.labels, got, ref, teacher_labels)
-        fp32 = Parity(
-            variant="fp32", n=len(texts), reference="pytorch",
-            max_abs_diff=max_diff, mean_abs_diff=mean_diff, agreement=agreement,
-            kappa=kappa, reference_kappa=ref_kappa, kappa_drop=drop, passed=passed, gate=gate,
-            size_mb=_size_mb(fp32_path, tmp / f"{fp32_path.name}.data"),
-            seconds=round(time.perf_counter() - t0, 2),
-        )  # fmt: skip
-        _log(fp32)
-        if not passed:
+        fp32 = _fp32_parity(
+            got,
+            ref,
+            student.labels,
+            teacher_labels,
+            len(texts),
+            _size_mb(fp32_path, tmp / f"{fp32_path.name}.data"),
+            t0,
+        )
+        if not fp32.passed:
             raise ExportError(
                 f"fp32 ONNX export of {student_dir} failed parity: max |logit diff| "
-                f"{max_diff:.3g}, argmax agreement {agreement:.4f} (gate: {gate}); nothing was"
-                " written. Try `--opset` or report the model"
+                f"{fp32.max_abs_diff:.3g}, argmax agreement {fp32.agreement:.4f} (gate:"
+                f" {fp32.gate}); nothing was written. Try `--opset` or report the model"
             )
         variants: dict[str, object] = {
             "fp32": {"file": fp32_path.name, "parity": asdict(fp32), "passed": True}
@@ -385,21 +535,7 @@ def export_student(
         meta["variants"] = variants
         meta["exported_at"] = datetime.now(UTC).isoformat(timespec="seconds")
         (tmp / BUNDLE_META).write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-        # Swap by renames, so a crash never leaves `out` without a bundle in it for long and
-        # never loses the old one: it is only deleted once the new one is in place.
-        old = out.with_name(f".{out.name}.old")
-        if old.exists():
-            shutil.rmtree(old)
-        if out.exists():
-            out.rename(old)
-        try:
-            tmp.rename(out)
-        except OSError:
-            if old.exists() and not out.exists():
-                old.rename(out)  # put the previous bundle back
-            raise
-        if old.exists():
-            shutil.rmtree(old, ignore_errors=True)
+        _swap_in(tmp, out)
     finally:
         if tmp.exists():
             shutil.rmtree(tmp, ignore_errors=True)
@@ -414,55 +550,147 @@ def _export_int8(
     teacher_labels: Sequence[str] | None,
     meta: dict[str, object],
 ) -> tuple[Parity, int]:
-    from onnxruntime.quantization import QuantType, quantize_dynamic
-
     t0 = time.perf_counter()
-    model = onnx.load(str(tmp / VARIANT_FILES["fp32"]))
-    strip_initializer_value_info(model)
-    exclude = mlp_down_projection_nodes(model, student.model.config)
     q_path = tmp / VARIANT_FILES["int8"]
-    try:
-        quantize_dynamic(
-            model,
-            q_path,
-            weight_type=QuantType.QInt8,
-            per_channel=False,
-            nodes_to_exclude=exclude,
-        )
-    except Exception as exc:  # the quantizer raises ORT and onnx exception types
-        raise ExportError(f"int8 quantization failed: {type(exc).__name__}: {exc}") from exc
-    # `fp32_logits` and `got` hold every probe batched, then the first SINGLE_PROBES alone:
-    # dynamic int8 scales activations per batch, so the same text can get different int8
-    # logits with different batch mates, and the gate must see it served alone too.
+    excluded = _quantize(
+        tmp / VARIANT_FILES["fp32"],
+        q_path,
+        lambda model: mlp_down_projection_nodes(model, student.model.config),
+    )
     got = _probe_logits(texts, OnnxStudent(tmp, q_path, meta, "int8").logits)
-    max_diff, mean_diff, agreement = _compare(got, fp32_logits)
-    kappa, ref_kappa, drop = _kappas(student.labels, got, fp32_logits, teacher_labels)
-    answered = np.ones(len(got), dtype=bool)
-    scope = "all probes"
     threshold = meta.get("threshold")
-    if isinstance(threshold, int | float):
-        temperature = float(str(meta.get("temperature", 1.0)))
-        cut = threshold - THRESHOLD_TOLERANCE
-        # A flip reaches a caller when either graph would answer the input itself: the
-        # threshold was calibrated on fp32, but int8's own confidence decides when it serves.
-        answered = answered_by_either(fp32_logits, got, temperature, cut)
-        scope = (
-            f"the probes fp32 or int8 answers at threshold {threshold:.4f}, batched and one at"
-            " a time"
-        )
-    same = got.argmax(axis=1) == fp32_logits.argmax(axis=1)
-    # With no answered probe there is nothing a caller could see differ.
-    on_answered = float(same[answered].mean()) if answered.any() else 1.0
-    passed, gate = _int8_gate(on_answered, drop, scope)
-    size = _size_mb(q_path, tmp / f"{q_path.name}.data")
-    if not passed:
+    parity = _int8_parity(
+        got,
+        fp32_logits,
+        student.labels,
+        teacher_labels,
+        float(str(meta.get("temperature", 1.0))),
+        float(threshold) if isinstance(threshold, int | float) else None,
+        len(texts),
+        _size_mb(q_path, tmp / f"{q_path.name}.data"),
+        t0,
+    )
+    if not parity.passed:
         q_path.unlink()  # an int8 graph that failed its gate is never shipped
-    parity = Parity(
-        variant="int8", n=len(texts), reference="onnx-fp32",
-        max_abs_diff=max_diff, mean_abs_diff=mean_diff, agreement=agreement,
-        kappa=kappa, reference_kappa=ref_kappa, kappa_drop=drop, passed=passed, gate=gate,
-        size_mb=size, seconds=round(time.perf_counter() - t0, 2),
-        answered=int(answered.sum()), agreement_answered=on_answered,
-    )  # fmt: skip
-    _log(parity)
-    return parity, len(exclude)
+    return parity, excluded
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def export_encoder(
+    encoder: FrozenEncoder,
+    out: Path,
+    probes: Sequence[HeadProbe],
+    *,
+    int8: bool = False,
+    opset: int | None = None,
+) -> EncoderExport:
+    """Export the pooled output of a frozen encoder to the bundle directory `out`.
+
+    The graph returns one unit vector per text and no logits, so its parity is read through
+    each head in `probes`, with the gates `export_student` uses: a vector may move as long as
+    no head's answer does. fp32 must pass for every head or ExportError is raised and `out` is
+    left untouched. int8 quantizes every layer (no exclusions); the graph is kept only when it
+    passes for every head, and the parity is returned either way.
+    """
+    if not probes or any(not p.texts for p in probes):
+        raise ExportError("an encoder export needs at least one head with probe texts")
+    for p in probes:
+        if len(p.teacher_labels) != len(p.texts):
+            raise ExportError(f"head {p.name}: pass one teacher label per probe text")
+    if len({p.name for p in probes}) != len(probes):
+        raise ExportError("head names must be unique")
+    _check_out(out, ENCODER_META)
+    tmp = _staging_dir(out)
+    try:
+        encoder.tokenizer.save_pretrained(tmp / "tokenizer")
+        if not (tmp / "tokenizer" / TOKENIZER_FILE).is_file():
+            raise ExportError(f"{encoder.name} has no fast tokenizer; export needs one")
+        shutil.move(tmp / "tokenizer" / TOKENIZER_FILE, tmp / TOKENIZER_FILE)
+        shutil.rmtree(tmp / "tokenizer")
+        meta: dict[str, object] = {
+            "encoder": encoder.name,
+            "revision": encoder.revision,
+            "dim": encoder.dim,
+            "pooling": "mean over real tokens, L2-normalised, in the graph",
+            "pad_token_id": int(encoder.tokenizer.pad_token_id),
+            "padding_side": str(encoder.tokenizer.padding_side),
+            "truncation_side": str(encoder.tokenizer.truncation_side),
+        }
+        t0 = time.perf_counter()
+        fp32_path = tmp / VARIANT_FILES["fp32"]
+        try:
+            _export_graph(encoder.module, encoder.tokenizer, fp32_path, opset, "unit_embedding")
+        except Exception as exc:  # the exporter raises many unrelated exception types
+            raise ExportError(
+                f"torch.onnx.export failed for {encoder.name}: {type(exc).__name__}: {exc}"
+            ) from exc
+        # One self-contained file per variant: the exporter may put weights next to the graph.
+        side = tmp / f"{fp32_path.name}.data"
+        if side.exists():
+            onnx.save(onnx.load(str(fp32_path)), str(fp32_path))
+            side.unlink()
+
+        def through(path: Path, p: HeadProbe) -> FloatArray:
+            session = OnnxEncoder(tmp, path, meta, p.max_length)
+            return _probe_logits(p.texts, lambda b: p.head.logits(session.embed(b, BATCH_SIZE)))
+
+        def in_torch(p: HeadProbe) -> FloatArray:
+            cut = encoder.truncated_at(p.max_length)
+            return _probe_logits(p.texts, lambda b: p.head.logits(cut.embed(b, BATCH_SIZE)))
+
+        fp32: dict[str, Parity] = {}
+        fp32_logits: dict[str, FloatArray] = {}
+        for p in probes:
+            ref = in_torch(p)
+            got = fp32_logits[p.name] = through(fp32_path, p)
+            fp32[p.name] = parity = _fp32_parity(
+                got,
+                ref,
+                list(p.head.labels),
+                p.teacher_labels,
+                len(p.texts),
+                _size_mb(fp32_path),
+                t0,
+            )
+            if not parity.passed:
+                raise ExportError(
+                    f"fp32 ONNX export of {encoder.name} failed parity through head {p.name}:"
+                    f" max |logit diff| {parity.max_abs_diff:.3g}, argmax agreement"
+                    f" {parity.agreement:.4f} (gate: {parity.gate}); nothing was written"
+                )
+        sha = {"fp32": _sha256(fp32_path)}
+        q8: dict[str, Parity] = {}
+        if int8:
+            q_path = tmp / VARIANT_FILES["int8"]
+            t0 = time.perf_counter()
+            _quantize(fp32_path, q_path, lambda model: [])
+            sha["int8"] = _sha256(q_path)
+            for p in probes:
+                q8[p.name] = _int8_parity(
+                    through(q_path, p),
+                    fp32_logits[p.name],
+                    list(p.head.labels),
+                    p.teacher_labels,
+                    p.temperature,
+                    p.threshold,
+                    len(p.texts),
+                    _size_mb(q_path),
+                    t0,
+                )
+            if not all(x.passed for x in q8.values()):
+                q_path.unlink()  # one head it would mislead is enough not to ship it
+        meta["sha256"] = sha
+        meta["parity"] = {
+            "fp32": {k: asdict(v) for k, v in fp32.items()},
+            "int8": {k: asdict(v) for k, v in q8.items()},
+        }
+        meta["exported_at"] = datetime.now(UTC).isoformat(timespec="seconds")
+        (tmp / ENCODER_META).write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        _swap_in(tmp, out)
+    finally:
+        if tmp.exists():
+            shutil.rmtree(tmp, ignore_errors=True)
+    return EncoderExport(out, fp32, q8, sha)
