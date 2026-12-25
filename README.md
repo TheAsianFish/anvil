@@ -31,8 +31,8 @@ with a LoRA adapter, trained on its own chat template and scored by
 execution match: the student's query and the teacher's run against the
 question's table in a sandboxed SQLite and must return the same rows.
 
-Status: **0.1.0, release-ready** (fifteen milestones done in
-[PLAN.md](PLAN.md): the seven that built the tool, seven studies of its measurements and the
+Status: **0.1.0, release-ready** (sixteen milestones done in
+[PLAN.md](PLAN.md): the seven that built the tool, eight studies of its measurements and the
 browser demo). The
 package builds a wheel that installs into a clean venv and runs the demo
 (`make wheel-check`); the release workflow publishes to PyPI and GHCR when a
