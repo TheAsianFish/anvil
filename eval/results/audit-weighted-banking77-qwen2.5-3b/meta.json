@@ -1,0 +1,23 @@
+{
+  "command": "python -m eval.audit --weighted",
+  "git_sha": "7a88180e3db372da13971f647cc7d14bdad244e1",
+  "git_dirty": false,
+  "anvil": "0.1.0",
+  "python": "3.12.16",
+  "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+  "cpus": 4,
+  "cpu_model": "AMD EPYC 7763 64-Core Processor",
+  "versions": {
+    "torch": "2.14.1+cpu",
+    "transformers": "5.20.1",
+    "tokenizers": "0.23.3",
+    "numpy": "2.5.4",
+    "scikit-learn": "1.9.1",
+    "onnxruntime": "1.31.0"
+  },
+  "teacher_model": "qwen2.5:3b",
+  "n_resamples": 1000,
+  "wall_seconds": 79.9,
+  "spent_usd": 0.0,
+  "finished_at": "2026-12-24T19:39:12Z"
+}

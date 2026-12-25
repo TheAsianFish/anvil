@@ -1007,6 +1007,57 @@ them is committed, and each milestone re-measures what it relies on).
   diagonal, and a second prior (the teacher-trained head's mean prediction per class, as in
   Hendrycks et al.) is a sensitivity row, never the headline. One
   confirmation on the fine-tuned MiniLM at k = 200 only if it fits in 30 minutes.
+  Rules fixed before the M16 run (committed with `eval/audit.py`, before any audited head was
+  scored on a test row). A draw is one permutation of the pool and its first k inputs are
+  audited, so budgets are nested. The head's `C` is chosen for every use by the same rule: 5-fold
+  agreement with gold on the audited labels, the only gold a user has, the stronger
+  regularisation on ties. The correction is not convex, so every fit starts from zero at the
+  smallest `C` and continues along the grid. Intervals resample draws and test rows together and
+  share the resamples, so differences are paired; the 2,000-input pool is fixed, so they say
+  nothing about another pool. The exchange rate is where gold alone's mean curve first reaches
+  the teacher-only head (M14's, committed), log-linear between budgets; gold alone also runs at
+  10 and 25 labels, only to locate a crossing under 50. "The teacher's labels stop helping" is
+  the same crossing of gold alone with each use of the teacher's labels. How the bars are read:
+  (a) the Banking77 exchange rate's estimate is in 150 to 250; (b) both of the correction's
+  gains at k = 200 have estimates of at least +0.03 (the intervals are reported, not part of the
+  bar); (c) at 400 and 800, for override and correction, the interval against gold alone does
+  not lie above zero; (d) on AG News the exchange rate is under 100 and the correction's interval
+  against gold alone lies above zero at no k. Rows that are not hypotheses: the second prior, the
+  teacher's true confusion matrix (from all 2,000 gold labels; no user has it) to separate a bad
+  estimate of the matrix from a wrong noise model, and every use at the pilot's fixed `C` of 10.
+  The fine-tuned confirmation is one draw at k = 200 on Banking77 with four trainings
+  (teacher, gold, override, correction) in parallel, one thread each.
+  Control added after the main run, with its prediction committed before it ran. The run showed
+  the correction falling below gold alone from 400 labels on, on both datasets, and the teacher's
+  true matrix did not cure it at 800. More data under a true noise model should not hurt, so the
+  model must be wrong: the correction assumes a mistake depends on the class alone, and M8 found
+  the teacher's follow the input. `python -m eval.audit --control` repeats the correction at 200,
+  400 and 800 on the same audits with M8's `pair` corruption, the teacher's exact confusion
+  matrix dealt to random inputs of each class. Prediction, for both datasets at 400 and 800: the
+  control's correction is not below gold alone (its interval is not entirely under zero) and is
+  above the real labels' (interval above zero). If it fails, the input-dependence explanation is
+  withdrawn.
+  Second follow-up, added in review, with its prediction committed before it ran. Everything
+  above lets a teacher's label count as much as an audited one, so "the teacher's labels hurt"
+  could be a statement about that weight. An exploratory look (3 audits, 400 and 800 labels,
+  scored on the test rows, not committed) had the correction ahead of gold alone on Banking77
+  once unaudited labels counted 0.1. `python -m eval.audit --weighted` measures it properly: all
+  ten audits and five budgets, the weight (1, 0.3, 0.1 or 0.03) and `C` chosen together on the
+  audited labels alone. Prediction, for both datasets at 400 and 800: the weighted correction is
+  not below gold alone (its interval is not entirely under zero). It is not a blind prediction,
+  because three of the ten audits had been seen.
+  Outcome (M16 built). (a), (b) and (c) held, (d) failed. (a) 2,000 teacher labels are worth 215
+  [195, 237] gold labels on Banking77 (254 with `C` fixed). (b) Correction with 200 audited
+  labels gains +0.045 over the teacher's labels and +0.059 over the 200 alone. (c) From 400 on the
+  teacher's labels, at equal weight, add less than nothing: the correction is 0.016 and 0.035 below gold alone at
+  400 and 800. (d) On AG News the rate is 70 [59, 81], but correction beats gold alone at 50
+  audited labels (+0.102). The control's prediction held on both datasets: with the same
+  confusions on random inputs the correction is not below gold alone, so the class-only noise
+  model is what fails. The fine-tuned confirmation fitted its 30 minutes: correction gains +0.025
+  and +0.027 on one audit, the same sign, below (b)'s bar, and level with an override. The weighted follow-up's prediction
+  held too: with the weight chosen on the audited labels the correction is below gold alone at no
+  budget, +0.050 and +0.009 at 400 and 800 on Banking77 and level on AG News. The harm belongs to
+  the equal weight, and the advice is to weigh the teacher's labels down, not to discard them.
 
 **Rejected.**
 
@@ -1042,4 +1093,4 @@ them is committed, and each milestone re-measures what it relies on).
 - [x] M13: Can the student flag its teacher's mistakes? — `make eval-flag` (`eval/flag.py`): out-of-fold MiniLM (3 folds) on each M8 dataset's 2,000 pool labels under three conditions (the teacher's labels, uniform noise, confusion pairs at the teacher's error count, from `eval/noise.py`), flags by low out-of-fold probability of the given label, precision/recall and AUROC against the truly wrong labels, and student-vs-gold after dropping the flagged 20% (paired bootstrap against the committed seed-0 noise-control student); plus the committed-logits table of the fallible-teacher cascade against gold (kappa with gold at the served threshold, cascade vs teacher alone, teacher-error AUROCs) in the calibration section. Done when RESULTS.md holds both tables with the hypotheses answered, the run replays `eval/labels/` with no Ollama server, and the flagging code has unit tests on a scripted student.
 - [x] M14: Does fine-tuning earn its cost at 2,000 labels? — hypotheses (a)-(f) of evolution round 3 committed first; `make eval-probe` (`eval/probe.py`): a frozen `all-MiniLM-L6-v2` with a linear head (regularisation by cross-validation on the pool) on AG News and Banking77 under gold and the committed `qwen2.5:3b` labels: kappa with intervals against gold and the teacher; the paired test against ModernBERT's committed logits on Banking77's test split (the confirmation) and on the held-out ids (the replication); five fresh gold training draws for the spread; the committed fine-tuned MiniLM rows as the same-encoder control; the label-name lookup row; MTEB's 8-per-label protocol beside its published 0.8004; 10, 30 and full examples per intent beside Casanueva et al. 2020; `logits.npz` through `eval.calibration` for the `exact` thresholds; and the encoder exported through `anvil/export.py` (opt-in pooled output, int8 with nothing excluded, the existing gate on the answered inputs). Done when `eval/results/probe-<dataset>-<teacher>/` and a generated RESULTS.md section hold every row with each hypothesis marked held or failed and each protocol difference from the outside rows stated, the encoder's training-set list is quoted with what it does and does not rule out, RESULTS.md's thread-scheduling sentence is replaced by the committed hash check (4 threads twice, 4 with the CPU shared, 2 threads), and tiny-encoder tests cover the head, the pooled output and the gate in CI.
 - [x] M15: The student in a browser tab — `site/` (Vite, strict TypeScript, no backend, no CDN): the visitor types a sentence and the distilled student (M14's int8 encoder with the head trained on the teacher's labels) answers on their machine through `onnxruntime-web` (wasm, one thread), with the tokenizer read from `tokenizer.json` and truncation implemented in the page; it shows the label, the calibrated confidence, "answers" or "would escalate to the teacher" at the committed `exact` threshold, the latency measured in that browser (warm-up excluded), the gold-trained head's answer to the same sentence beside it, the nearest labelled pool example (embeddings computed by the same int8 graph) with `qwen2.5:3b`'s committed label, its gold label and the teacher's measured error rate, a dataset switch, example sentences to click (one where the student repeats its teacher's mistake), and the parity table with the outside rows, every number read from `eval/results/` at build time. `make site` builds it and `make bench-web` writes `eval/results/bench-web/` (fixture parity and wasm latency from the Playwright run). Done when a Playwright test in real Chromium loads the built site, gets the Python ONNX Runtime label recorded in a committed fixture file for every fixture and both heads (unicode and an over-length input included), types an input and sees label, latency and neighbour render; a test fails when a number on the page differs from `eval/results/`, the site exceeds 45 MB or the model's SHA-256 differs from the manifest; `.github/workflows/pages.yml` runs that test and deploys on pushes to `main` that touch `site/` or its data (path filters, `timeout-minutes`, `GITHUB_TOKEN` with `pages: write` and `id-token: write`, skipped with a notice if the repository is private); RESULTS.md holds the browser row; and the README's first line links the page with a screenshot. (The "every fixture" clause failed as registered; the bars that replaced it are in the outcome of evolution round 3.)
-- [ ] M16: What is a teacher label worth in gold labels? — hypotheses and the confusion matrix's prior as fixed in evolution round 3; `make eval-audit` (`eval/audit.py`) on cached frozen embeddings, replaying `eval/labels/`: k in {50, 100, 200, 400, 800} audited gold labels x {gold alone, override, loss correction} x 10 draws on both M8 datasets, kappa against gold on the official test splits with intervals over draws and test rows, paired against teacher-only and gold-only, with the second prior as a sensitivity row. Done when `eval/results/audit-<dataset>-qwen2.5-3b/` and a generated RESULTS.md table hold every cell, the exchange rate (the gold-label count whose curve crosses the teacher's 2,000) and the k from which the teacher's labels stop helping with their intervals, each hypothesis is marked, the loss correction is unit-tested against a hand-computed three-class case, and the README says what the result means for spending a labelling budget.
+- [x] M16: What is a teacher label worth in gold labels? — hypotheses and the confusion matrix's prior as fixed in evolution round 3; `make eval-audit` (`eval/audit.py`) on cached frozen embeddings, replaying `eval/labels/`: k in {50, 100, 200, 400, 800} audited gold labels x {gold alone, override, loss correction} x 10 draws on both M8 datasets, kappa against gold on the official test splits with intervals over draws and test rows, paired against teacher-only and gold-only, with the second prior as a sensitivity row. Done when `eval/results/audit-<dataset>-qwen2.5-3b/` and a generated RESULTS.md table hold every cell, the exchange rate (the gold-label count whose curve crosses the teacher's 2,000) and the k from which the teacher's labels stop helping with their intervals, each hypothesis is marked, the loss correction is unit-tested against a hand-computed three-class case, and the README says what the result means for spending a labelling budget.

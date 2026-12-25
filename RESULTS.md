@@ -17,6 +17,13 @@ directory under `eval/results/`.
 <!-- BEGIN generated:ledger -->
 | Run | Eval | Teacher | Command | Commit | Wall time | Teacher $ |
 |---|---|---|---|---|---|---|
+| `audit-ag_news-qwen2.5-3b` | eval-audit | qwen2.5:3b | `python -m eval.audit` | `6aeb17e` | 2m 07s | $0.00 |
+| `audit-banking77-qwen2.5-3b` | eval-audit | qwen2.5:3b | `python -m eval.audit` | `6aeb17e` | 8m 06s | $0.00 |
+| `audit-control-ag_news-qwen2.5-3b` | eval-audit | qwen2.5:3b | `python -m eval.audit --control` | `dfc7bc4` | 0m 34s | $0.00 |
+| `audit-control-banking77-qwen2.5-3b` | eval-audit | qwen2.5:3b | `python -m eval.audit --control` | `dfc7bc4` | 2m 40s | $0.00 |
+| `audit-minilm-banking77-qwen2.5-3b` | eval-audit | qwen2.5:3b | `python -m eval.audit banking77 --fine-tuned` | `dfc7bc4` (uncommitted changes) | 13m 14s | $0.00 |
+| `audit-weighted-ag_news-qwen2.5-3b` | eval-audit | qwen2.5:3b | `python -m eval.audit --weighted` | `7a88180` | 1m 26s | $0.00 |
+| `audit-weighted-banking77-qwen2.5-3b` | eval-audit | qwen2.5:3b | `python -m eval.audit --weighted` | `7a88180` | 1m 20s | $0.00 |
 | `bench-banking77-gold` | bench | gold | `python -m eval.bench --teacher gold` | `d0cfa4c` | 19m 27s | $0.00 |
 | `bench-web` | bench-web | qwen2.5:3b | `make bench-web` | `ad203af` | 0m 17s | $0.00 |
 | `calibration-ag_news-gold` | eval-calibration | gold | `python -m eval.calibration ag_news --logits eval/results/calibration-ag_news-gold/logits.npz` | `52dd15a` | 1m 33s | $0.00 |
@@ -52,7 +59,7 @@ directory under `eval/results/`.
 | `spike-onnx-export` | spike-onnx | n/a | `uv run python eval/spikes/onnx_export_spike.py --out eval/results/spike-onnx-export` | `94389b5` | 5m 10s | $0.00 |
 | `threads-ag_news-qwen2.5-3b` | eval-threads | qwen2.5:3b | `python -m eval.threads` | `5bacf0a` | 5m 49s | $0.00 |
 | `web-export` | site-assets | qwen2.5:3b | `python -m eval.web` | `010bd19` | 1m 04s | $0.00 |
-| **Total (35 runs)** | | | | | 14h 07m 00s | $0.00 |
+| **Total (42 runs)** | | | | | 14h 36m 27s | $0.00 |
 
 Dollars are the sum of the `usage` of each teacher call, priced in `anvil/teacher/pricing.py`; a run whose teacher is `gold` makes no calls and costs $0. Wall time is the invocation's `wall_seconds`; for the frontier runs that is the figure the frontier section below treats as the run's time, and the training + selection time it also lists is not added again. A run that resumed an earlier invocation counts only its own. Totals skip runs that did not record a field.
 <!-- END generated:ledger -->
@@ -661,6 +668,209 @@ gold labels. Added after the results above, so exploratory, not a registered hyp
 | banking77 | [CLS] token | 300 | 0.861 [0.832, 0.889] | +0.023 [-0.000, +0.047] | +0.014 [-0.012, +0.041]; +0.012 [-0.014, +0.041]; +0.031 [+0.002, +0.062] |
 | banking77 | [CLS] through the checkpoint's pooler (what the fine-tuned MiniLM classifies from) | 100 | 0.853 [0.820, 0.883] | +0.031 [+0.008, +0.055] | +0.006 [-0.020, +0.031]; +0.004 [-0.025, +0.031]; +0.023 [-0.008, +0.049] |
 <!-- END generated:pooling -->
+
+### What is a teacher label worth in gold labels? (M16)
+
+`make eval-audit` (`python -m eval.audit`): M14's student (a frozen `all-MiniLM-L6-v2` with a
+linear head), the 2,000 pool inputs `qwen2.5:3b` labelled, and k of them audited, meaning the
+gold label is bought. The audited labels are used three ways: alone; written over the teacher's
+(override); or to estimate the teacher's confusion matrix, through which its other labels are
+trained on (loss correction, Patrini et al. 2017, arXiv 1609.03683, with the matrix from trusted
+labels as in Hendrycks et al. 2018, arXiv 1802.05300). Ten audits per budget, scored against gold
+on the official test splits. Every fit chooses its regularisation on the audited labels only.
+
+Findings:
+
+- **The exchange rate depends on the task.** On Banking77 the teacher's 2,000 labels are worth
+  215 [195, 237] gold labels, about 9 teacher labels per gold one. On AG News they are worth 70
+  [59, 81], about 29 to one, although the teacher is right more often there (76% against 57%).
+  With 4 classes, gold labels are quick to learn from.
+- **The correction has a narrow window.** On Banking77 with 200 audited labels it gains +0.045
+  over the teacher's labels alone and +0.059 over the 200 alone. With 50 it is worse than not
+  auditing (-0.036), because a 77 by 77 matrix from 50 labels is mostly prior. Overriding the
+  audited labels is the safer use below about 100.
+- **Then, counted like gold, the teacher's labels hurt.** (c) held, but not in the way "add nothing" suggests: from
+  345 [306, 389] audited labels on Banking77 and 106 [81, 221] on AG News, gold alone is ahead of
+  the correction, and at 400 and 800 the intervals exclude zero. Overriding falls behind earlier
+  (258 and 67).
+- **At a small weight they do not.** Those rows let an unaudited label count as much as an audited
+  one. `python -m eval.audit --weighted` chooses its weight with `C` on the audited labels; the
+  choice is mostly 0.03 to 0.1 from 200 labels on. The correction is then below gold alone at
+  no budget: on Banking77 it is ahead by +0.115 [+0.097, +0.134] at 200, +0.050 [+0.038, +0.062]
+  at 400 and +0.009 [+0.004, +0.013] at 800, and on AG News ahead at 50 and 100 and level from 200.
+  So the crossings above say when equal weight stops paying, not when to discard the labels.
+  This is a follow-up: its prediction was committed first, but after a look at three of the ten
+  audits on the test rows. The smallest weight offered, 0.03, is often the one chosen, so a
+  smaller one might do better.
+- **Why: the mistakes follow the input, not only the class.** The correction assumes a mistake
+  depends on the true class alone. Knowing the teacher's true matrix helps on Banking77
+  at 400 (0.020 above gold alone) but does not save it: at 800 it is 0.010 below gold alone, and
+  on AG News it is below from 200 on. So I dealt the same confusions to random
+  inputs of each class, where the assumption is true, with the prediction committed first. The
+  deficit disappears: the correction is level with gold alone or ahead, and 0.015 to 0.035 above
+  the real labels' at 400 and 800. This is M8's finding (part of the noise follows the inputs)
+  seen from the training side. On Banking77 the estimate of the matrix costs something as well:
+  with the control's true matrix the correction is +0.028 over gold alone at 800, with the
+  estimated one level.
+- **(d) failed.** On AG News the correction does beat gold alone at 50 audited labels (+0.102
+  [+0.064, +0.141]). The pilot had only looked at 100, where the two are level.
+- **A fine-tuned student points the same way, more weakly.** One audit of 200 on Banking77 with
+  MiniLM's weights trained too: the 200 gold labels alone tie the teacher's 2,000 (0.542 against
+  0.544), which fits an exchange rate near 200, and the correction gains +0.025 over the teacher
+  and +0.027 over the 200 alone. That is about half of the frozen student's gain, under the
+  +0.03 bar, and a plain override does as well (0.569 each). It is one audit and one seed.
+
+What the numbers do and do not cover:
+
+- (a) is close to its edge. With the regularisation fixed at the pilot's value the Banking77 rate
+  is 254 [234, 276], just outside the registered 150 to 250; cross-validation helps the
+  gold-only head most. (b) still holds there, but the
+  correction is no longer below gold alone at 400 on Banking77 (+0.009 [-0.005, +0.024]); at 800
+  it is, and on AG News it is from 100 on. Dropping the 182 near duplicates moves the rate
+  by 2 labels.
+- The matrix's prior matters at small audits. The second prior, close to Hendrycks et al.'s
+  estimator, is 0.028 to 0.037 worse than the diagonal one up to 200 labels on Banking77 and up
+  to 0.011 better on AG News. The diagonal prior was fixed in the plan, before either was run.
+- One teacher, one pool of 2,000 and one student. The intervals cover the choice of audit and the
+  test rows, not another pool or another teacher, and the ten audits share the pool. Whether
+  more than 2,000 teacher labels would be worth more was not measured.
+- The teacher-only reference is not new: M14 scored that head on these test rows, so only the
+  audited conditions are first looks. "Gold" is the dataset's own label; a real audit makes
+  mistakes too.
+
+Outside results. I found no published exchange rate on this protocol, so there is no number to
+beat, only two findings to compare with. Zhu et al. (ACL 2023, arXiv 2305.17442) fine-tune
+RoBERTa on clean labels against weakly supervised methods that use the same labels for
+validation: from about 10 per class the clean labels alone catch up on most tasks, and on AG
+News, their exception, weak supervision still leads LoRA by about 1% at 20 per class while
+adapters are ahead of it. My crossings, 18 (teacher alone) and 26 (correction) per class on AG
+News, fall in the same range, with another student, another noise source and another metric. On
+Banking77 they are 2.8 and 4.5 per class. Zhu et al. (2022, arXiv 2204.09371) report that noise-handling
+methods do not always help BERT on text classification and can hurt, which is what happens here to the
+equal-weight correction past the window.
+
+<!-- BEGIN generated:audit -->
+| | Claim | Measured | Verdict |
+|---|---|---|---|
+| (a) | Banking77: the 2,000 teacher labels are worth 150 to 250 gold labels | 215 [195, 237] gold labels | **held** |
+| (b) | Banking77: correction with 200 audited labels gains at least +0.03 over the teacher's labels alone and over the 200 alone | +0.045 [+0.031, +0.058] over the teacher's labels, +0.059 [+0.039, +0.081] over the 200 alone | **held** |
+| (c) | Banking77: from 400 audited labels on, the teacher's labels add nothing (no interval against gold alone lies above zero) | override@400 -0.067 [-0.083, -0.052]; override@800 -0.097 [-0.110, -0.085]; correct@400 -0.016 [-0.029, -0.003]; correct@800 -0.035 [-0.045, -0.024] | **held** |
+| (d) | AG News: the exchange rate is under 100 and correction never beats gold alone | 70 [59, 81] gold labels; correct@50 +0.102 [+0.064, +0.141]; correct@100 +0.002 [-0.029, +0.034]; correct@200 -0.020 [-0.041, +0.002]; correct@400 -0.021 [-0.036, -0.008]; correct@800 -0.013 [-0.021, -0.004] | **failed** |
+
+The exchange rate is the number of gold labels whose curve reaches the teacher's 2,000. The last two columns are the audit size from which gold alone does at least as well as each use of the teacher's labels:
+
+| Dataset | Rows | 2,000 teacher labels = gold labels | Same, `C` fixed | Override stops helping at | Correction stops helping at |
+|---|---|---|---|---|---|
+| ag_news | all (3,000) | 70 [59, 81] | 71 [60, 81] | 67 [55, 79] | 106 [81, 221] |
+| banking77 | all (3,079) | 215 [195, 237] | 254 [234, 276] | 258 [229, 286] | 345 [306, 389] |
+| banking77 | without near duplicates (2,897) | 217 [195, 242] | 256 [234, 280] | 260 [229, 291] | 350 [310, 396] |
+
+#### ag_news, teacher `qwen2.5:3b`: an audited label set
+
+- Raw output: `eval/results/audit-ag_news-qwen2.5-3b/` (`report.json`, `meta.json`, `answers.npz`); command `python -m eval.audit` at `6aeb17e`; 4 CPUs (AMD EPYC 7763 64-Core Processor); wall 2m 07s; $0
+- 3,000 test rows; 476 of the 2,000 pool labels are wrong; 10 audits per budget
+- References on the same rows: the teacher's 2,000 labels 0.680 [0.659, 0.699], 2,000 gold labels 0.832 [0.815, 0.847]
+
+Kappa with gold, mean over the audits (95% interval over audits and test rows):
+
+| Audited labels | Gold alone (SD over audits) | Override | Loss correction | Override minus gold alone | Correction minus gold alone | Override minus teacher's labels | Correction minus teacher's labels |
+|---|---|---|---|---|---|---|---|
+| 10 | 0.202 [0.116, 0.282] (0.144) | - | - | - | - | - | - |
+| 25 | 0.490 [0.429, 0.545] (0.095) | - | - | - | - | - | - |
+| 50 | 0.627 [0.597, 0.655] (0.045) | 0.671 [0.650, 0.691] | 0.729 [0.702, 0.757] | +0.044 [+0.012, +0.075] | +0.102 [+0.064, +0.141] | -0.008 [-0.017, -0.001] | +0.049 [+0.027, +0.072] |
+| 100 | 0.736 [0.713, 0.756] (0.028) | 0.675 [0.654, 0.693] | 0.738 [0.713, 0.762] | -0.061 [-0.085, -0.034] | +0.002 [-0.029, +0.034] | -0.005 [-0.014, +0.004] | +0.058 [+0.039, +0.077] |
+| 200 | 0.779 [0.759, 0.796] (0.019) | 0.684 [0.664, 0.701] | 0.758 [0.737, 0.779] | -0.095 [-0.116, -0.072] | -0.020 [-0.041, +0.002] | +0.004 [-0.004, +0.012] | +0.079 [+0.062, +0.095] |
+| 400 | 0.803 [0.787, 0.818] (0.008) | 0.697 [0.677, 0.716] | 0.782 [0.762, 0.800] | -0.106 [-0.124, -0.088] | -0.021 [-0.036, -0.008] | +0.017 [+0.004, +0.028] | +0.102 [+0.087, +0.119] |
+| 800 | 0.823 [0.807, 0.838] (0.002) | 0.746 [0.727, 0.763] | 0.810 [0.792, 0.827] | -0.077 [-0.091, -0.064] | -0.013 [-0.021, -0.004] | +0.066 [+0.054, +0.078] | +0.131 [+0.114, +0.147] |
+
+Sensitivity of the correction, and every use at one fixed `C`. The distance is the total variation between the estimated and the true confusion rows, weighted by class size (0 is exact):
+
+| Audited labels | Second prior minus correction | True matrix minus correction | Distance: diagonal prior / second prior | Median `C`: gold / override / correction | Gold alone, `C` = 10 | Override minus gold alone, same `C` | Correction minus gold alone, same `C` |
+|---|---|---|---|---|---|---|---|
+| 50 | +0.011 [+0.002, +0.020] | -0.014 [-0.039, +0.008] | 0.09 / 0.10 | 100 / 1 / 0.65 | 0.622 [0.588, 0.652] | +0.053 [+0.019, +0.088] | +0.082 [+0.047, +0.117] |
+| 100 | +0.008 [+0.004, +0.011] | -0.007 [-0.020, +0.008] | 0.06 / 0.06 | 3 / 6.5 / 0.65 | 0.736 [0.717, 0.755] | -0.061 [-0.083, -0.039] | -0.027 [-0.050, -0.002] |
+| 200 | +0.003 [+0.001, +0.005] | -0.003 [-0.016, +0.008] | 0.05 / 0.05 | 1 / 3 / 0.3 | 0.770 [0.753, 0.784] | -0.086 [-0.103, -0.068] | -0.045 [-0.062, -0.028] |
+| 400 | +0.001 [-0.000, +0.003] | -0.000 [-0.006, +0.006] | 0.04 / 0.04 | 1 / 2 / 0.65 | 0.782 [0.766, 0.795] | -0.085 [-0.100, -0.068] | -0.031 [-0.045, -0.017] |
+| 800 | +0.000 [-0.000, +0.001] | -0.000 [-0.002, +0.002] | 0.02 / 0.02 | 0.3 / 1 / 0.3 | 0.792 [0.777, 0.806] | -0.066 [-0.079, -0.052] | -0.011 [-0.020, -0.003] |
+
+#### banking77, teacher `qwen2.5:3b`: an audited label set
+
+- Raw output: `eval/results/audit-banking77-qwen2.5-3b/` (`report.json`, `meta.json`, `answers.npz`); command `python -m eval.audit` at `6aeb17e`; 4 CPUs (AMD EPYC 7763 64-Core Processor); wall 8m 06s; $0
+- 3,079 test rows; 868 of the 2,000 pool labels are wrong; 10 audits per budget
+- References on the same rows: the teacher's 2,000 labels 0.597 [0.580, 0.616], 2,000 gold labels 0.889 [0.878, 0.900]
+
+Kappa with gold, mean over the audits (95% interval over audits and test rows):
+
+| Audited labels | Gold alone (SD over audits) | Override | Loss correction | Override minus gold alone | Correction minus gold alone | Override minus teacher's labels | Correction minus teacher's labels |
+|---|---|---|---|---|---|---|---|
+| 10 | 0.063 [0.036, 0.087] (0.044) | - | - | - | - | - | - |
+| 25 | 0.124 [0.079, 0.163] (0.070) | - | - | - | - | - | - |
+| 50 | 0.281 [0.267, 0.295] (0.022) | 0.596 [0.579, 0.615] | 0.561 [0.533, 0.586] | +0.315 [+0.294, +0.337] | +0.280 [+0.245, +0.309] | -0.001 [-0.008, +0.006] | -0.036 [-0.060, -0.015] |
+| 100 | 0.420 [0.401, 0.438] (0.027) | 0.604 [0.587, 0.623] | 0.590 [0.568, 0.611] | +0.185 [+0.160, +0.209] | +0.171 [+0.152, +0.190] | +0.007 [-0.001, +0.015] | -0.007 [-0.024, +0.010] |
+| 200 | 0.583 [0.567, 0.599] (0.020) | 0.621 [0.604, 0.639] | 0.642 [0.624, 0.659] | +0.039 [+0.019, +0.059] | +0.059 [+0.039, +0.081] | +0.024 [+0.015, +0.033] | +0.045 [+0.031, +0.058] |
+| 400 | 0.722 [0.708, 0.739] (0.016) | 0.655 [0.638, 0.671] | 0.706 [0.691, 0.722] | -0.067 [-0.083, -0.052] | -0.016 [-0.029, -0.003] | +0.057 [+0.049, +0.066] | +0.109 [+0.096, +0.124] |
+| 800 | 0.827 [0.815, 0.839] (0.009) | 0.730 [0.715, 0.744] | 0.792 [0.779, 0.807] | -0.097 [-0.110, -0.085] | -0.035 [-0.045, -0.024] | +0.132 [+0.120, +0.145] | +0.195 [+0.180, +0.211] |
+
+Sensitivity of the correction, and every use at one fixed `C`. The distance is the total variation between the estimated and the true confusion rows, weighted by class size (0 is exact):
+
+| Audited labels | Second prior minus correction | True matrix minus correction | Distance: diagonal prior / second prior | Median `C`: gold / override / correction | Gold alone, `C` = 10 | Override minus gold alone, same `C` | Correction minus gold alone, same `C` |
+|---|---|---|---|---|---|---|---|
+| 50 | -0.037 [-0.058, -0.017] | +0.016 [-0.007, +0.038] | 0.39 / 0.40 | 30 / 6.5 / 3 | 0.268 [0.254, 0.282] | +0.336 [+0.316, +0.357] | +0.313 [+0.292, +0.334] |
+| 100 | -0.037 [-0.060, -0.019] | +0.033 [+0.018, +0.048] | 0.35 / 0.37 | 100 / 6.5 / 10 | 0.388 [0.372, 0.404] | +0.225 [+0.203, +0.246] | +0.214 [+0.194, +0.237] |
+| 200 | -0.028 [-0.039, -0.016] | +0.033 [+0.022, +0.045] | 0.29 / 0.31 | 100 / 10 / 10 | 0.544 [0.530, 0.559] | +0.083 [+0.064, +0.104] | +0.099 [+0.080, +0.120] |
+| 400 | -0.005 [-0.013, +0.003] | +0.036 [+0.029, +0.044] | 0.23 / 0.23 | 100 / 30 / 10 | 0.698 [0.684, 0.713] | -0.040 [-0.057, -0.024] | +0.009 [-0.005, +0.024] |
+| 800 | +0.000 [-0.003, +0.005] | +0.024 [+0.017, +0.031] | 0.15 / 0.16 | 100 / 10 / 10 | 0.814 [0.803, 0.827] | -0.084 [-0.098, -0.071] | -0.018 [-0.029, -0.009] |
+
+#### The control: the teacher's confusions dealt to random inputs
+
+- Raw output: `eval/results/audit-control-ag_news-qwen2.5-3b/`, `eval/results/audit-control-banking77-qwen2.5-3b/`; command `python -m eval.audit --control` at `dfc7bc4`; wall 3m 14s; $0
+- Same audits, test rows and confusion matrix as above. Prediction (400 and 800, estimated matrix): the control's correction is not below gold alone and is above the real labels': ag_news **held**, banking77 **held**
+
+| Dataset | Audited labels | Matrix | Real labels: correction minus gold alone | Control: correction minus gold alone | Control minus real labels |
+|---|---|---|---|---|---|
+| ag_news | 200 | estimated | -0.020 [-0.041, +0.002] | +0.023 [+0.006, +0.043] | +0.043 [+0.027, +0.062] |
+| ag_news | 200 | true | -0.024 [-0.043, -0.004] | +0.037 [+0.025, +0.052] | +0.060 [+0.047, +0.074] |
+| ag_news | 400 | estimated | -0.021 [-0.036, -0.008] | +0.014 [+0.006, +0.022] | +0.035 [+0.025, +0.047] |
+| ag_news | 400 | true | -0.021 [-0.034, -0.010] | +0.016 [+0.009, +0.023] | +0.037 [+0.027, +0.049] |
+| ag_news | 800 | estimated | -0.013 [-0.021, -0.004] | +0.003 [-0.001, +0.007] | +0.015 [+0.007, +0.024] |
+| ag_news | 800 | true | -0.013 [-0.021, -0.005] | +0.003 [-0.001, +0.007] | +0.016 [+0.009, +0.024] |
+| banking77 | 200 | estimated | +0.059 [+0.039, +0.081] | +0.071 [+0.050, +0.089] | +0.011 [-0.005, +0.029] |
+| banking77 | 200 | true | +0.092 [+0.074, +0.112] | +0.162 [+0.144, +0.181] | +0.070 [+0.051, +0.091] |
+| banking77 | 400 | estimated | -0.016 [-0.029, -0.003] | +0.016 [-0.001, +0.034] | +0.032 [+0.016, +0.050] |
+| banking77 | 400 | true | +0.020 [+0.007, +0.033] | +0.078 [+0.061, +0.094] | +0.058 [+0.040, +0.075] |
+| banking77 | 800 | estimated | -0.035 [-0.045, -0.024] | -0.006 [-0.014, +0.002] | +0.028 [+0.017, +0.039] |
+| banking77 | 800 | true | -0.010 [-0.019, -0.001] | +0.028 [+0.018, +0.038] | +0.038 [+0.029, +0.048] |
+
+#### A teacher's label counting for less than an audited one
+
+- Raw output: `eval/results/audit-weighted-ag_news-qwen2.5-3b/`, `eval/results/audit-weighted-banking77-qwen2.5-3b/`; command `python -m eval.audit --weighted` at `7a88180`; wall 2m 46s; $0
+- Same audits and test rows as above. The weight of an unaudited label (1, 0.3, 0.1, 0.03) and `C` are chosen together on the audited labels. Prediction (400 and 800): not below gold alone: ag_news **held**, banking77 **held**
+
+| Dataset | Audited labels | Median weight | Gold alone | Weighted correction | Minus gold alone | Minus the unweighted correction |
+|---|---|---|---|---|---|---|
+| ag_news | 50 | 0.1 | 0.627 [0.597, 0.655] | 0.753 [0.724, 0.779] | +0.126 [+0.092, +0.158] | +0.024 [+0.006, +0.044] |
+| ag_news | 100 | 0.1 | 0.736 [0.713, 0.756] | 0.776 [0.752, 0.795] | +0.040 [+0.016, +0.064] | +0.038 [+0.020, +0.058] |
+| ag_news | 200 | 0.1 | 0.779 [0.759, 0.796] | 0.788 [0.769, 0.805] | +0.009 [-0.004, +0.022] | +0.029 [+0.013, +0.047] |
+| ag_news | 400 | 0.1 | 0.803 [0.787, 0.818] | 0.808 [0.790, 0.823] | +0.004 [-0.001, +0.010] | +0.026 [+0.014, +0.039] |
+| ag_news | 800 | 0.2 | 0.823 [0.807, 0.838] | 0.824 [0.807, 0.839] | +0.000 [-0.003, +0.004] | +0.013 [+0.006, +0.020] |
+| banking77 | 50 | 0.65 | 0.281 [0.267, 0.295] | 0.558 [0.529, 0.585] | +0.277 [+0.240, +0.310] | -0.003 [-0.018, +0.008] |
+| banking77 | 100 | 0.2 | 0.420 [0.401, 0.438] | 0.598 [0.582, 0.616] | +0.179 [+0.162, +0.197] | +0.008 [-0.002, +0.018] |
+| banking77 | 200 | 0.03 | 0.583 [0.567, 0.599] | 0.697 [0.677, 0.718] | +0.115 [+0.097, +0.134] | +0.055 [+0.039, +0.073] |
+| banking77 | 400 | 0.065 | 0.722 [0.708, 0.739] | 0.772 [0.758, 0.785] | +0.050 [+0.038, +0.062] | +0.066 [+0.055, +0.075] |
+| banking77 | 800 | 0.1 | 0.827 [0.815, 0.839] | 0.835 [0.823, 0.848] | +0.009 [+0.004, +0.013] | +0.043 [+0.034, +0.053] |
+
+#### banking77: one audit of 200 labels with a fine-tuned `all-MiniLM-L6-v2`
+
+- Raw output: `eval/results/audit-minilm-banking77-qwen2.5-3b/`; command `python -m eval.audit banking77 --fine-tuned` at `dfc7bc4` (uncommitted changes); wall 13m 14s; $0
+- One audit (seed 201) and one student seed: the intervals are over the 3,079 test rows only
+
+| Trained on | Rows | Kappa with gold | Minus the teacher's labels | Minus gold alone |
+|---|---|---|---|---|
+| Teacher's 2,000 alone | 2,000 | 0.544 [0.527, 0.562] | - | - |
+| Audited gold alone | 200 | 0.542 [0.524, 0.560] | -0.002 [-0.023, +0.019] | - |
+| Override | 2,000 | 0.569 [0.552, 0.587] | +0.025 [+0.015, +0.035] | +0.028 [+0.005, +0.048] |
+| Loss correction | 2,000 | 0.569 [0.551, 0.587] | +0.025 [+0.012, +0.038] | +0.027 [+0.006, +0.049] |
+<!-- END generated:audit -->
 
 ### The student in a browser tab (M15)
 

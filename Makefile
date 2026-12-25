@@ -1,5 +1,5 @@
 .PHONY: help sync check fmt lint typecheck test test-live record demo wheel-check docker spike-onnx \
-	eval-classify eval-extract eval-extract-cascade eval-generate eval-select eval-frontier eval-calibration eval-export eval-noise eval-flag eval-shift eval-coverage eval-probe eval-threads bench site-assets site site-check bench-web \
+	eval-classify eval-extract eval-extract-cascade eval-generate eval-select eval-frontier eval-calibration eval-export eval-noise eval-flag eval-shift eval-coverage eval-probe eval-threads eval-audit bench site-assets site site-check bench-web \
 	results clean
 
 UV ?= uv
@@ -100,6 +100,13 @@ eval-probe: ## M14 a frozen MiniLM with a linear head beside the fine-tuned stud
 
 eval-threads: ## M14 do two same-seed trainings end at the same weights? 4 threads twice, a shared CPU, 2 threads, AVX2 only (about 6 min), then RESULTS.md
 	$(RUN) --group eval python -m eval.threads
+	$(RUN) python -m eval.render
+
+eval-audit: ## M16 what is a teacher label worth in gold labels? k audited labels alone, as overrides and as a loss correction (about 45 min of CPU), then RESULTS.md
+	$(RUN) --group eval python -m eval.audit
+	$(RUN) --group eval python -m eval.audit --control
+	$(RUN) --group eval python -m eval.audit --weighted
+	$(RUN) --group eval python -m eval.audit banking77 --fine-tuned
 	$(RUN) python -m eval.render
 
 site-assets: ## M15 the model bundle, fixtures and examples the browser demo loads (about a minute), then RESULTS.md
